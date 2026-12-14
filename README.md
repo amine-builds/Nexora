@@ -6,7 +6,7 @@ iPhone app for the ESP32 sensor station and light controller: readings, lighting
 
 Every push to `main` builds an **unsigned** `Nexora.ipa` with GitHub Actions.
 
-- Latest build: [Releases → latest → Nexora.ipa](https://github.com/aminmigo88/Nexora/releases/latest/download/Nexora.ipa)
+- Latest build: [Releases → latest → Nexora.ipa](https://github.com/amine-builds/Nexora/releases/latest/download/Nexora.ipa)
 - Also attached to each run under **Actions → Build unsigned IPA → Artifacts** (as a zip).
 
 Sign it in KravaSigner with your distribution certificate, then install. Bundle ID: `com.aminmigo88.nexora`.
