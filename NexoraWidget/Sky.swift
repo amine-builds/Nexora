@@ -89,7 +89,7 @@ enum SkyService {
         guard let url = URL(string: text) else { return nil }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         // MET Norway asks every app to say who it is.
-        request.setValue("Nexora/1.4 github.com/aminmigo88/Nexora", forHTTPHeaderField: "User-Agent")
+        request.setValue("Nexora/1.4 github.com/amine-builds/Nexora", forHTTPHeaderField: "User-Agent")
         guard let result = try? await URLSession.shared.data(for: request),
               (result.1 as? HTTPURLResponse)?.statusCode == 200,
               let object = try? JSONSerialization.jsonObject(with: result.0) as? [String: Any] else { return nil }
