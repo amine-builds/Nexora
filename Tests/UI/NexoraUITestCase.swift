@@ -78,12 +78,20 @@ class NexoraUITestCase: XCTestCase {
         row.tap()
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 30))
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        // The very first keyboard takes a while on a slow machine, and a tap can get lost meanwhile.
+        for _ in 0..<12 where !hasKeyboard(field) {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+            _ = wait(8) { self.hasKeyboard(field) }
+        }
         let old = field.value as? String ?? ""
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 2) + "localhost:8080")
         app.buttons["Save"].tap()
         openTab("Lighting")
         XCTAssertTrue(wait(40) { self.slider("Brightness").isEnabled }, "The app should find the fake light controller")
+    }
+
+    private func hasKeyboard(_ field: XCUIElement) -> Bool {
+        (field.value(forKey: "hasKeyboardFocus") as? Bool) ?? false
     }
 
     /// The Mac takes the picture, not the test: on a slow machine that can fail, and it says nothing about the app.

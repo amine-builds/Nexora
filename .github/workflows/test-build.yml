@@ -91,8 +91,8 @@ jobs:
         include:   # "controls" takes everything that isn't in PagesUITests, so no test can be left out
           - part: controls
             tests: -skip-testing:NexoraUITests/PagesUITests
-          - part: pages
-            tests: -only-testing:NexoraUITests/PagesUITests
+          - part: pages   # the Siri tests go first here too, because they save the address of the fake light controller
+            tests: -only-testing:NexoraTests/ShortcutsTests -only-testing:NexoraUITests/PagesUITests
     runs-on: macos-15-intel   # the Apple-chip machines were overloaded (December 2026)
     timeout-minutes: 60
     steps:
