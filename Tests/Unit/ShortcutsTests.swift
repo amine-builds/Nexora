@@ -12,8 +12,21 @@ final class ShortcutsTests: XCTestCase {
     }
 
     override func setUp() async throws {
-        try Fake.get("/test/reset")
         use("localhost:8080")
+        try await untilTheMachineIsReady()
+        try Fake.get("/test/reset")
+    }
+
+    /// Right after the simulator's start even an answer from the same machine can take longer than the 2.5 s
+    /// the Siri action waits for the light at home.
+    private func untilTheMachineIsReady() async throws {
+        for _ in 0..<40 {
+            let start = Date()
+            let reply = try? await LocalHTTP().send(host: "localhost:8080", method: "GET", path: "/api/state", form: nil, timeout: 10)
+            if reply?.status == 200, Date().timeIntervalSince(start) < 0.5 { return }
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+        XCTFail("The fake light controller answers too slowly")
     }
 
     func testLightOffIsSentExactlyOnce() async throws {

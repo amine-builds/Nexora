@@ -133,7 +133,7 @@ jobs:
             -derivedDataPath build \
             ${{ matrix.tests }} > test.log 2>&1
           status=$?
-          grep -E "(error|warning): |Test Case .* (passed|failed)|Quick swipe|Zones that|Executed [0-9]+ test|\*\* TEST" test.log | awk '!seen[$0]++' | head -150
+          grep -E "(error|warning): |Test Case .* (passed|failed)|Quick swipe|Two quick|Zones that|Executed [0-9]+ test|\*\* TEST" test.log | awk '!seen[$0]++' | head -150
           [ $status -eq 0 ] || { echo "----- last lines -----"; tail -60 test.log; }
           exit $status
 

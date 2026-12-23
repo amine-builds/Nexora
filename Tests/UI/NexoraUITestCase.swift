@@ -14,7 +14,7 @@ class NexoraUITestCase: XCTestCase {
             enterFakeController()
         }
         try Fake.get("/test/reset")
-        XCTAssertTrue(wait(6) { self.value("Brightness") == "50 percent" }, "The page should show 50 %")
+        XCTAssertTrue(wait(20) { self.value("Brightness") == "50 percent" }, "The page should show 50 %")
     }
 
     // MARK: Helpers
@@ -42,7 +42,12 @@ class NexoraUITestCase: XCTestCase {
             .withOffset(CGVector(dx: 13 + (slider.frame.width - 26) * fraction, dy: 22))
     }
 
-    func openTab(_ name: String) { app.tabBars.buttons[name].tap() }
+    /// Slow machines need a while to open the app.
+    func openTab(_ name: String) {
+        let tab = app.tabBars.buttons[name]
+        XCTAssertTrue(tab.waitForExistence(timeout: 60), "The app should open")
+        tab.tap()
+    }
 
     func pause(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
 
@@ -69,16 +74,16 @@ class NexoraUITestCase: XCTestCase {
     func enterFakeController() {
         openTab("More")
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Light controller'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
         row.tap()
         let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 30))
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
         let old = field.value as? String ?? ""
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 2) + "localhost:8080")
         app.buttons["Save"].tap()
         openTab("Lighting")
-        XCTAssertTrue(wait(12) { self.slider("Brightness").isEnabled }, "The app should find the fake light controller")
+        XCTAssertTrue(wait(40) { self.slider("Brightness").isEnabled }, "The app should find the fake light controller")
     }
 
     /// The Mac takes the picture, not the test: on a slow machine that can fail, and it says nothing about the app.

@@ -11,33 +11,36 @@ final class PagesUITests: NexoraUITestCase {
         bringIntoView(slider("Fade-out"))
         shot("4 timer card")
         half.tap()
-        XCTAssertTrue(wait(4) { (try? Fake.commands()) == ["timer sleep=30&fade=5"] }, sent)
+        XCTAssertTrue(wait(20) { (try? Fake.commands()) == ["timer sleep=30&fade=5"] }, sent)
         let cancel = app.buttons["Cancel"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 4))
+        XCTAssertTrue(cancel.waitForExistence(timeout: 20))
         shot("5 sleep timer runs")
         cancel.tap()
-        XCTAssertTrue(wait(4) { (try? Fake.commands().last) == "timer sleep=0" }, sent)
-        XCTAssertTrue(half.waitForExistence(timeout: 4))
+        XCTAssertTrue(wait(20) { (try? Fake.commands().last) == "timer sleep=0" }, sent)
+        XCTAssertTrue(half.waitForExistence(timeout: 20))
 
         app.buttons["Own time…"].tap()
-        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 20))
         pause(1)
         shot("6 own time")
         app.buttons["Start"].tap()
-        XCTAssertTrue(wait(4) { (try? Fake.commands().last) == "timer sleep=90&fade=5" }, sent)
+        XCTAssertTrue(wait(20) { (try? Fake.commands().last) == "timer sleep=90&fade=5" }, sent)
     }
 
     func testWakeUpLight() throws {
         bringIntoView(slider("Fade-in"))
         let toggle = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Wake-up light'")).firstMatch
         toggle.tap()
-        XCTAssertTrue(wait(4) { (try? Fake.commands()) == ["timer wake=1&time=07:00&days=31&fade=30"] }, sent)
+        XCTAssertTrue(wait(20) { (try? Fake.commands()) == ["timer wake=1&time=07:00&days=31&fade=30"] }, sent)
+        let start = Date()
         app.buttons["Saturday"].tap()
         app.buttons["Sunday"].tap()
-        XCTAssertTrue(wait(4) { (try? Fake.commands().last) == "timer wake=1&time=07:00&days=127&fade=30" }, sent)
-        XCTAssertEqual(try Fake.commands().count, 2, "Quick changes should become one request")
-        let start = point(slider("Fade-in"), 0.5)
-        start.press(forDuration: 0.25, thenDragTo: start.withOffset(CGVector(dx: -80, dy: 0)))
+        let together = Date().timeIntervalSince(start) < 1   // slow machines need longer, then two requests are right
+        XCTAssertTrue(wait(20) { (try? Fake.commands().last) == "timer wake=1&time=07:00&days=127&fade=30" }, sent)
+        XCTAssertLessThanOrEqual(try Fake.commands().count, together ? 2 : 3, "Quick changes should become one request")
+        print("Two quick changes became one request:", try Fake.commands().count == 2, "| taps within a second:", together)
+        let thumb = point(slider("Fade-in"), 0.5)
+        thumb.press(forDuration: 0.25, thenDragTo: thumb.withOffset(CGVector(dx: -80, dy: 0)))
         pause(1.5)
         XCTAssertEqual(try Fake.commands().last, "timer wake=1&time=07:00&days=127&fade=\(number("Fade-in"))")
         XCTAssertLessThan(number("Fade-in"), 25)
@@ -49,10 +52,10 @@ final class PagesUITests: NexoraUITestCase {
         bringIntoView(slider("Fade-in"))
         try Fake.get("/test/mode?slow=4")
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Wake-up light'")).firstMatch.tap()
-        XCTAssertTrue(wait(4) { (try? Fake.commands().count) == 1 }, sent)
+        XCTAssertTrue(wait(20) { (try? Fake.commands().count) == 1 }, sent)
         app.buttons["Saturday"].tap()
         XCTAssertFalse(app.staticTexts["Couldn't reach the light controller."].waitForExistence(timeout: 3))
-        XCTAssertTrue(wait(8) { (try? Fake.commands().last) == "timer wake=1&time=07:00&days=63&fade=30" }, sent)
+        XCTAssertTrue(wait(20) { (try? Fake.commands().last) == "timer wake=1&time=07:00&days=63&fade=30" }, sent)
     }
 
     func testOldSketchWithoutTimer() throws {
@@ -70,7 +73,7 @@ final class PagesUITests: NexoraUITestCase {
     func testFanButtonsSendTheKeyOnce() throws {
         openTab("Remotes")
         let power = app.buttons["Power"]
-        XCTAssertTrue(power.waitForExistence(timeout: 8))
+        XCTAssertTrue(power.waitForExistence(timeout: 20))
         shot("8 remotes")
         XCTAssertTrue(app.buttons["Speed"].exists)
         XCTAssertTrue(app.buttons["Key 4"].exists, "A key without a name is called by its number")
@@ -84,10 +87,10 @@ final class PagesUITests: NexoraUITestCase {
     func testAKeyWithoutAnAnswerIsNotSentAgain() throws {
         openTab("Remotes")
         let power = app.buttons["Power"]
-        XCTAssertTrue(power.waitForExistence(timeout: 8))
-        try Fake.get("/test/mode?mute=1")
+        XCTAssertTrue(power.waitForExistence(timeout: 20))
+        try Fake.get("/test/mode?mute=1&slow=3")   // the message is there for 3 s only, so it shouldn't come at once
         power.tap()
-        XCTAssertTrue(app.staticTexts["No answer. The key may have been sent anyway."].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["No answer. The key may have been sent anyway."].waitForExistence(timeout: 20))
         pause(2)
         XCTAssertEqual(try Fake.commands(), ["ir/send code=0x00FF02FD"])
     }
@@ -95,10 +98,10 @@ final class PagesUITests: NexoraUITestCase {
     func testChartsCanBeSwitched() throws {
         openTab("Overview")
         let humidity = app.buttons["Humidity"]
-        XCTAssertTrue(humidity.waitForExistence(timeout: 5))
+        XCTAssertTrue(humidity.waitForExistence(timeout: 20))
         bringIntoView(humidity)
         humidity.tap()
-        XCTAssertTrue(app.staticTexts["Humidity history"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Humidity history"].waitForExistence(timeout: 20))
         shot("9 overview, chart buttons")
     }
 

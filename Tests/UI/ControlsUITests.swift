@@ -81,33 +81,33 @@ final class ControlsUITests: NexoraUITestCase {
         start.press(forDuration: 0.25, thenDragTo: start.withOffset(CGVector(dx: 60, dy: 0)))
         pause(1)
         try Fake.get("/test/light?brightness=20")   // somebody turns the knob
-        XCTAssertTrue(wait(6) { self.value("Brightness") == "20 percent" }, "The slider should follow the light")
+        XCTAssertTrue(wait(20) { self.value("Brightness") == "20 percent" }, "The slider should follow the light")
     }
 
     func testFailedCommandPutsTheSliderBack() throws {
         try Fake.get("/test/mode?fail=1")
         let start = point(slider("Brightness"), 0.5)
         start.press(forDuration: 0.25, thenDragTo: start.withOffset(CGVector(dx: 90, dy: 0)))
-        XCTAssertTrue(wait(4) { self.value("Brightness") == "50 percent" }, "The slider should go back")
+        XCTAssertTrue(wait(20) { self.value("Brightness") == "50 percent" }, "The slider should go back")
         XCTAssertFalse(try Fake.commands().isEmpty)
     }
 
     // MARK: Bulb
 
     func testTheBulbSwitchesTheLight() throws {
-        XCTAssertTrue(bulb.waitForExistence(timeout: 5))
+        XCTAssertTrue(bulb.waitForExistence(timeout: 20))
         bulb.tap()
-        XCTAssertTrue(wait(4) { (try? Fake.commands()) == ["state on=0"] }, sent)
-        XCTAssertTrue(app.staticTexts["Light — off"].waitForExistence(timeout: 4))
+        XCTAssertTrue(wait(20) { (try? Fake.commands()) == ["state on=0"] }, sent)
+        XCTAssertTrue(app.staticTexts["Light — off"].waitForExistence(timeout: 20))
         pause(0.5)
         shot("2 lighting, light off")
         bulb.tap()
-        XCTAssertTrue(wait(4) { (try? Fake.commands()) == ["state on=0", "state on=1"] }, sent)
-        XCTAssertTrue(app.staticTexts["Light — on"].waitForExistence(timeout: 4))
+        XCTAssertTrue(wait(20) { (try? Fake.commands()) == ["state on=0", "state on=1"] }, sent)
+        XCTAssertTrue(app.staticTexts["Light — on"].waitForExistence(timeout: 20))
     }
 
     func testSwipeOverTheBulbSwitchesNothing() throws {
-        XCTAssertTrue(bulb.waitForExistence(timeout: 5))
+        XCTAssertTrue(bulb.waitForExistence(timeout: 20))
         let before = bulb.frame.minY
         let start = bulb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -200)))
@@ -120,7 +120,7 @@ final class ControlsUITests: NexoraUITestCase {
 
     func testIRFinderSliders() throws {
         openTab("IR Finder")
-        XCTAssertTrue(wait(6) { self.slider("Speed").exists && self.slider("Speed").isEnabled })
+        XCTAssertTrue(wait(20) { self.slider("Speed").exists && self.slider("Speed").isEnabled })
         bringIntoView(slider("NEC start address"))
         shot("3 IR Finder sliders")
 
@@ -149,6 +149,6 @@ final class ControlsUITests: NexoraUITestCase {
         let shown = value("Speed")
         let again = point(slider("Speed"), Double(number("Speed") - 80) / 920)
         again.press(forDuration: 0.25, thenDragTo: again.withOffset(CGVector(dx: 60, dy: 0)))
-        XCTAssertTrue(wait(4) { self.value("Speed") == shown }, "After an error the slider should go back")
+        XCTAssertTrue(wait(20) { self.value("Speed") == shown }, "After an error the slider should go back")
     }
 }

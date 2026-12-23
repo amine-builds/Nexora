@@ -112,11 +112,10 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/remotes": body = {"remotes": REMOTES}
             elif url.path == "/log": return self.answer(200, "", "text/plain", [("X-Log-Total", "0")])
             else: return self.answer(404, "not found", "text/plain")
-            if command and world["mute"]:                       # the command arrived, but the answer gets lost
-                self.close_connection = True
-                self.connection.shutdown(socket.SHUT_RDWR); return
-            pause = world["slow"] if command else 0
+            pause, lost = (world["slow"], world["mute"]) if command else (0, False)
         time.sleep(pause)
+        if lost:                                                # the command arrived, but the answer gets lost
+            self.close_connection = True; self.connection.shutdown(socket.SHUT_RDWR); return
         try: self.answer(200, body)
         except OSError: self.close_connection = True            # the app didn't wait for it
 
