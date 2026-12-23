@@ -119,6 +119,9 @@ final class SettingsStore {
                   let saved = try? JSONDecoder().decode(ConnectionSettings.self, from: data) {
             value = saved
             usesFileFallback = true
+            // Files from before 1.5 were locked together with the screen, so Siri couldn't read them.
+            try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                                   ofItemAtPath: url.path)
         } else {
             value = ConnectionSettings()
             usesFileFallback = false
@@ -135,7 +138,8 @@ final class SettingsStore {
             return true
         }
         do {
-            try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+            // Like the Keychain entry above: readable after the first unlock, so Siri works on a locked iPhone.
+            try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             value = settings
             usesFileFallback = true
             return true

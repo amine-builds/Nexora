@@ -259,7 +259,9 @@ final class Station {
         }
     }
 
-    func setLight(_ query: String) async {
+    /// True if no newer command was sent in the meantime, so the sliders may show the light's state again.
+    @discardableResult
+    func setLight(_ query: String) async -> Bool {
         lightSeq += 1
         let seq = lightSeq
         do {
@@ -270,6 +272,7 @@ final class Station {
         } catch {
             show(error)
         }
+        return seq == lightSeq
     }
 
     var sceneNames: [String] {

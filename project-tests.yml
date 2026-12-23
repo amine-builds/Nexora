@@ -1,0 +1,49 @@
+# Only for the tests in the simulator (.github/workflows/test-build.yml).
+# The release build uses project.yml and never sees these targets.
+include:
+  - project.yml
+targets:
+  NexoraTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests/Unit
+      - path: Tests/Shared
+    dependencies:
+      - target: Nexora
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aminmigo88.nexora.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: minimal
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+  NexoraUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests/UI
+      - path: Tests/Shared
+    dependencies:
+      - target: Nexora
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aminmigo88.nexora.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: minimal
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+schemes:
+  NexoraTests:
+    build:
+      targets:
+        Nexora: all
+        NexoraTests: [test]
+        NexoraUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - NexoraTests
+        - NexoraUITests

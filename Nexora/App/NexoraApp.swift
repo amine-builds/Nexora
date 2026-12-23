@@ -4,6 +4,11 @@ import SwiftUI
 struct NexoraApp: App {
     @State private var station = Station()
 
+    init() {
+        // Registers the Siri phrases with the system.
+        NexoraShortcuts.updateAppShortcutParameters()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

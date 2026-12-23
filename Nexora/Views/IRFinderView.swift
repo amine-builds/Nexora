@@ -107,16 +107,21 @@ struct IRFinderView: View {
         if !editingSpeed {
             speed = Double(min(max(state.rateMs, 80), 1000))
         }
-        if !editingStart && state.total == 65_536 && state.index < 65_536 {
-            startAddress = Double(state.index >> 8)
+        if !editingStart {
+            // Like the firmware: after the Flipper list or a finished sweep, NEC starts at 0x00 again.
+            startAddress = state.total == 65_536 && state.index < 65_536 ? Double(state.index >> 8) : 0
         }
         if state.mode != "idle", let mode = IRScanMode(rawValue: state.mode) {
             selectedMode = mode
         }
     }
 
+    /// Also after an error, the sliders show what the light controller reports.
     func command(_ query: String) {
-        Task { await station.irCommand(query) }
+        Task {
+            await station.irCommand(query)
+            sync(station.ir)
+        }
     }
 
     // MARK: Explorer
@@ -278,7 +283,8 @@ struct IRFinderView: View {
                              label: "Speed",
                              valueText: "\(Int(speed)) milliseconds per code",
                              onEditingChanged: { editingSpeed = $0 },
-                             onCommit: { value in command("ms=\(Int(value))") })
+                             onCommit: { value in command("ms=\(Int(value))") },
+                             onCancel: { sync(station.ir) })
                 SliderFooter(left: "80 ms", right: "1000 ms")
             }
             Rectangle().fill(Theme.divider).frame(height: 1)
@@ -291,7 +297,8 @@ struct IRFinderView: View {
                              label: "NEC start address",
                              valueText: String(format: "0x%02lX", Int(startAddress)),
                              onEditingChanged: { editingStart = $0 },
-                             onCommit: { value in command("do=seek&a=\(Int(value))") })
+                             onCommit: { value in command("do=seek&a=\(Int(value))") },
+                             onCancel: { sync(station.ir) })
                     .disabled(!canSeek)
                 SliderFooter(left: "0x00", center: "256 codes per address", right: "0xFF")
             }

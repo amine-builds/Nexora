@@ -474,6 +474,7 @@ struct SegmentedPicker<Value: Hashable>: View {
 // MARK: - Slider
 
 /// Slider in the design's style: thick track, white thumb with a teal ring.
+/// It moves only when the thumb itself is held. A finger that lands beside the thumb scrolls the page.
 struct NexoraSlider: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
@@ -485,9 +486,12 @@ struct NexoraSlider: View {
     var onEditingChanged: (Bool) -> Void = { _ in }
     var onChange: (Double) -> Void = { _ in }
     var onCommit: (Double) -> Void = { _ in }
+    /// The drag ended without a value to send: show what the light controller reports again.
+    var onCancel: () -> Void = {}
 
     @Environment(\.isEnabled) var isEnabled
     @State var dragging = false
+    @State var moved = false
 
     let thumb: CGFloat = 26
 
@@ -503,11 +507,18 @@ struct NexoraSlider: View {
                     .offset(x: x)
             }
             .frame(width: geo.size.width, height: 44)
-            .contentShape(Rectangle())
-            .gesture(dragGesture(usable: usable))
+            // One picture first, then faded: otherwise the track shows through the thumb while the slider is off.
+            .compositingGroup()
+            .opacity(isEnabled ? 1 : 0.45)
+            .overlay(
+                ThumbGrab(thumbCenter: x + thumb / 2,
+                          isEnabled: isEnabled,
+                          onBegin: { begin() },
+                          onMove: { center in move(to: center, usable: usable) },
+                          onFinish: { completed in finish(completed: completed) })
+            )
         }
         .frame(height: 44)
-        .opacity(isEnabled ? 1 : 0.45)
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityValue(valueText)
@@ -542,31 +553,37 @@ struct NexoraSlider: View {
         }
     }
 
-    func dragGesture(usable: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { gesture in
-                guard isEnabled else { return }
-                if !dragging {
-                    dragging = true
-                    onEditingChanged(true)
-                }
-                let fraction = Double(min(max((gesture.location.x - thumb / 2) / usable, 0), 1))
-                var newValue = range.lowerBound + fraction * (range.upperBound - range.lowerBound)
-                newValue = (newValue / step).rounded() * step
-                newValue = min(max(newValue, range.lowerBound), range.upperBound)
-                if newValue != value {
-                    value = newValue
-                    onChange(newValue)
-                }
-            }
-            .onEnded { _ in
-                guard dragging else { return }
-                dragging = false
-                onEditingChanged(false)
-                if isEnabled {
-                    onCommit(value)
-                }
-            }
+    func begin() {
+        guard isEnabled, !dragging else { return }
+        dragging = true
+        moved = false
+        onEditingChanged(true)
+    }
+
+    func move(to center: CGFloat, usable: CGFloat) {
+        guard dragging else { return }
+        let fraction = Double(min(max((center - thumb / 2) / usable, 0), 1))
+        var newValue = range.lowerBound + fraction * (range.upperBound - range.lowerBound)
+        newValue = (newValue / step).rounded() * step
+        newValue = min(max(newValue, range.lowerBound), range.upperBound)
+        if newValue != value {
+            moved = true
+            value = newValue
+            onChange(newValue)
+        }
+    }
+
+    func finish(completed: Bool) {
+        guard dragging else { return }
+        dragging = false
+        onEditingChanged(false)
+        if !completed || !isEnabled {
+            onCancel()
+        } else if moved {
+            onCommit(value)
+        } else {
+            onCancel()   // just touched: sends nothing, but shows what changed meanwhile
+        }
     }
 
     func adjust(_ direction: AccessibilityAdjustmentDirection) {
@@ -581,6 +598,113 @@ struct NexoraSlider: View {
             return
         }
         onCommit(value)
+    }
+}
+
+/// The only part of the slider that takes a finger: an invisible control around the thumb.
+private struct ThumbGrab: UIViewRepresentable {
+    /// Middle of the thumb, in the row's coordinates.
+    let thumbCenter: CGFloat
+    let isEnabled: Bool
+    let onBegin: () -> Void
+    /// The thumb's new middle.
+    let onMove: (CGFloat) -> Void
+    /// True: the finger was lifted. False: iOS took the touch away, or the connection dropped.
+    let onFinish: (Bool) -> Void
+
+    func makeUIView(context: Context) -> ThumbGrabControl {
+        let control = ThumbGrabControl()
+        control.backgroundColor = .clear
+        control.isAccessibilityElement = false   // the slider row is the VoiceOver element
+        return control
+    }
+
+    func updateUIView(_ control: ThumbGrabControl, context: Context) {
+        control.thumbCenter = thumbCenter
+        control.onBegin = onBegin
+        control.onMove = onMove
+        control.onFinish = onFinish
+        if control.isEnabled != isEnabled {
+            control.isEnabled = isEnabled
+            if !isEnabled {
+                control.stopDrag()   // the connection dropped in the middle of a drag
+            }
+        }
+    }
+}
+
+final class ThumbGrabControl: UIControl {
+    var thumbCenter: CGFloat = 0
+    var onBegin: () -> Void = {}
+    var onMove: (CGFloat) -> Void = { _ in }
+    var onFinish: (Bool) -> Void = { _ in }
+
+    private var grabOffset: CGFloat = 0
+    private var grabbed = false
+
+    /// 44 pt wide around the 26 pt thumb. Everywhere else: false, so the page gets the touch.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        isEnabled && abs(point.x - thumbCenter) <= 22 && point.y >= 0 && point.y <= bounds.height
+    }
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        grabOffset = touch.location(in: self).x - thumbCenter   // the thumb doesn't jump to the finger
+        grabbed = true
+        onBegin()
+        return true
+    }
+
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        guard grabbed else { return false }   // stopped while the finger was still down
+        onMove(touch.location(in: self).x - grabOffset)
+        return true
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        super.endTracking(touch, with: event)
+        release(completed: true)
+    }
+
+    /// A call, an alert, the page took over or the view went away.
+    override func cancelTracking(with event: UIEvent?) {
+        super.cancelTracking(with: event)
+        release(completed: false)
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            stopDrag()   // left the page: UIKit should cancel too, this makes sure
+        }
+    }
+
+    func stopDrag() {
+        release(completed: false)
+    }
+
+    private func release(completed: Bool) {
+        guard grabbed else { return }
+        grabbed = false
+        if completed {
+            onFinish(true)
+        } else {
+            // A drag can stop while SwiftUI updates its views (connection lost, page left). State must not
+            // change at that moment, so this waits for the next turn of the main loop.
+            DispatchQueue.main.async { [weak self, onFinish = self.onFinish] in
+                if self?.grabbed == true { return }   // a new drag has already started
+                onFinish(false)
+            }
+        }
+    }
+
+    /// Same idea as Apple's UISlider: a sideways drag that starts on the thumb never scrolls the page.
+    /// And once the thumb is held, no drag does, even if the finger drifts up or down.
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            let speed = pan.velocity(in: self)
+            if grabbed || abs(speed.x) > abs(speed.y) { return false }
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 }
 

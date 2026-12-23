@@ -19,7 +19,7 @@ struct LightingView: View {
                             subtitle: Text("RGB + warm white + cool white"))
                 OfflineCard()
                 VStack(spacing: 14) {
-                    LightPreview(state: station.light)
+                    LightPreview(state: station.light, onToggle: { togglePower() })
                     controlsCard
                     ScenesCard()
                     ledsCard
@@ -57,10 +57,8 @@ struct LightingView: View {
     var controlsCard: some View {
         let on = station.light?.on ?? false
         return VStack(alignment: .leading, spacing: 18) {
-            Toggle(isOn: powerBinding) {
-                SectionHeader(title: "Light controls", subtitle: on ? "Light — on" : "Light — off")
-            }
-            .toggleStyle(PillToggleStyle())
+            SectionHeader(title: "Light controls", subtitle: on ? "Light — on" : "Light — off")
+                .frame(minHeight: 44)
             VStack(alignment: .leading, spacing: 18) {
                 brightnessRow
                 balanceRow
@@ -69,13 +67,6 @@ struct LightingView: View {
             .disabled(!on)
         }
         .card()
-    }
-
-    var powerBinding: Binding<Bool> {
-        Binding(
-            get: { station.light?.on ?? false },
-            set: { newValue in send("on=\(newValue ? 1 : 0)") }
-        )
     }
 
     var brightnessRow: some View {
@@ -89,7 +80,8 @@ struct LightingView: View {
                          valueText: "\(Int(brightness)) percent",
                          onEditingChanged: { editing = $0 },
                          onChange: { value in sendLive("brightness=\(Int(value))") },
-                         onCommit: { value in send("brightness=\(Int(value))") })
+                         onCommit: { value in send("brightness=\(Int(value))") },
+                         onCancel: { sync(station.light) })
             SliderFooter(left: "Dim", right: "Maximum")
         }
     }
@@ -108,7 +100,8 @@ struct LightingView: View {
                          valueText: "\(Int(balance)) percent cool",
                          onEditingChanged: { editing = $0 },
                          onChange: { value in sendLive(balanceQuery(value)) },
-                         onCommit: { value in send(balanceQuery(value)) })
+                         onCommit: { value in send(balanceQuery(value)) },
+                         onCancel: { sync(station.light) })
             SliderFooter(left: "Warm white", right: "Cool white")
         }
     }
@@ -211,8 +204,19 @@ struct LightingView: View {
 
     // MARK: Sending
 
+    /// The bulb: sends "on" or "off", never "toggle", so a request that arrives twice can't flip the light back.
+    func togglePower() {
+        guard let light = station.light else { return }
+        send("on=\(light.on ? 0 : 1)")
+    }
+
+    /// After the last answer, or an error, the sliders show what the light reports.
     func send(_ query: String) {
-        Task { await station.setLight(query) }
+        Task {
+            if await station.setLight(query) {
+                sync(station.light)
+            }
+        }
     }
 
     /// While a slider moves at home, update the light a few times a second.
@@ -261,6 +265,7 @@ enum ColorHex {
 
 struct LightPreview: View {
     let state: LightState?
+    let onToggle: () -> Void
 
     var body: some View {
         let glow = previewColor
@@ -287,28 +292,27 @@ struct LightPreview: View {
                     .textCase(.uppercase)
                     .foregroundStyle(Theme.eyebrow)
                 Spacer(minLength: 12)
-                Image(systemName: state?.on == true ? "lightbulb.fill" : "lightbulb")
-                    .font(.system(size: 64, weight: .light))
-                    .foregroundStyle(state?.on == true ? Theme.sceneIcon : Color(hex: 0x8E9692))
-                    .frame(maxWidth: .infinity)
-                    .accessibilityHidden(true)
+                BulbButton(isOn: state?.on == true, action: onToggle)
                 Spacer(minLength: 12)
-                Text("Current scene")
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Current scene")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                    Text(label)
+                        .font(.system(size: 30, weight: .bold))
+                        .kerning(-1)
+                        .foregroundStyle(Theme.ink)
+                        .padding(.top, 2)
+                    HStack {
+                        Text(state.map { "\($0.brightness)% brightness" } ?? "—")
+                        Spacer()
+                        Text("5 PWM channels")
+                    }
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.muted)
-                Text(label)
-                    .font(.system(size: 30, weight: .bold))
-                    .kerning(-1)
-                    .foregroundStyle(Theme.ink)
-                    .padding(.top, 2)
-                HStack {
-                    Text(state.map { "\($0.brightness)% brightness" } ?? "—")
-                    Spacer()
-                    Text("5 PWM channels")
+                    .padding(.top, 6)
                 }
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.muted)
-                .padding(.top, 6)
+                .accessibilityElement(children: .combine)
             }
             .padding(24)
         }
@@ -318,7 +322,7 @@ struct LightPreview: View {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .strokeBorder(Theme.border, lineWidth: 1)
         )
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     var label: String {
@@ -346,6 +350,36 @@ struct LightPreview: View {
         }
         let t = Double(state.balance) / 100
         return Color(red: (255 - 85 * t) / 255, green: (196 + 16 * t) / 255, blue: (112 + 138 * t) / 255)
+    }
+}
+
+/// The bulb switches the light. Its tap area is bigger than the picture, but not the whole card.
+struct BulbButton: View {
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isOn ? "lightbulb.fill" : "lightbulb")
+                .font(.system(size: 64, weight: .light))
+                .foregroundStyle(isOn ? Theme.sceneIcon : Color(hex: 0x8E9692))
+                .frame(width: 120, height: 120)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(BulbButtonStyle())
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel("Light")
+        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityAddTraits(.isToggle)
+    }
+}
+
+struct BulbButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .modifier(EnabledOpacity())
     }
 }
 
