@@ -9,10 +9,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: test-build-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   ipa:
     name: App file for the iPhone

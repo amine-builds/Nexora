@@ -15,14 +15,15 @@ final class ThumbGrabTests: XCTestCase {
         override func velocity(in view: UIView?) -> CGPoint { speed }
     }
 
-    private var control = ThumbGrabControl()
-    private var touch = FakeTouch()
+    private var control: ThumbGrabControl!
+    private var touch: FakeTouch!
     private var moves: [CGFloat] = []
     private var ends: [Bool] = []
 
     override func setUp() async throws {
         control = ThumbGrabControl(frame: CGRect(x: 0, y: 0, width: 300, height: 44))
         control.thumbCenter = 150
+        touch = FakeTouch()
         moves = []
         ends = []
         control.onMove = { [weak self] center in self?.moves.append(center) }

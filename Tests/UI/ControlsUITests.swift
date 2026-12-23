@@ -112,12 +112,12 @@ final class ControlsUITests: XCTestCase {
     func testTheBulbSwitchesTheLight() throws {
         XCTAssertTrue(bulb.waitForExistence(timeout: 5))
         bulb.tap()
-        XCTAssertTrue(wait(4) { (try? Fake.commands()) == ["state on=0"] }, "\(try Fake.commands())")
+        XCTAssertTrue(wait(4) { (try? Fake.commands()) == ["state on=0"] }, sent)
         XCTAssertTrue(app.staticTexts["Light — off"].waitForExistence(timeout: 4))
         pause(0.5)
         shot("2 lighting, light off")
         bulb.tap()
-        XCTAssertTrue(wait(4) { (try? Fake.commands()) == ["state on=0", "state on=1"] }, "\(try Fake.commands())")
+        XCTAssertTrue(wait(4) { (try? Fake.commands()) == ["state on=0", "state on=1"] }, sent)
         XCTAssertTrue(app.staticTexts["Light — on"].waitForExistence(timeout: 4))
     }
 
@@ -168,6 +168,9 @@ final class ControlsUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// For messages: what arrived so far.
+    private var sent: String { ((try? Fake.commands()) ?? []).description }
 
     private var bulb: XCUIElement {
         app.descendants(matching: .any)
