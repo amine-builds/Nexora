@@ -117,8 +117,7 @@ struct LightBrightnessIntent: AppIntent {
         Summary("Set the brightness to \(\.$percent) percent")
     }
 
-    @Parameter(title: "Brightness", controlStyle: .slider, inclusiveRange: (1, 100),
-               requestValueDialog: "How bright, from 1 to 100 percent?")
+    @Parameter(title: "Brightness", inclusiveRange: (1, 100), requestValueDialog: "How bright, from 1 to 100 percent?")
     var percent: Int
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
