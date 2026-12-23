@@ -69,6 +69,9 @@ final class LocalHTTP {
         return host.isEmpty ? "light-controller.local" : host
     }
 
+    /// When the connection breaks before the answer, iOS sends a GET again by itself, up to three times in all.
+    /// So a command that must not run twice, such as an infrared code, has to go out as POST: iOS never repeats that.
+    /// The ESP32 takes the values from the address either way.
     func send(host: String, method: String, path: String, form: String?, timeout: TimeInterval) async throws -> HTTPReply {
         guard let url = URL(string: "http://" + host + path) else {
             throw StationError.message("The light controller address isn't valid.")

@@ -12,7 +12,7 @@ enum Fake {
     }
 
     @discardableResult
-    static func get(_ path: String) throws -> String {
+    static func get(_ path: String, timeout: TimeInterval = 8) throws -> String {
         let connection = NWConnection(host: "127.0.0.1", port: 8080, using: .tcp)
         let box = Box()
         connection.stateUpdateHandler = { state in
@@ -30,7 +30,7 @@ enum Fake {
         }
         connection.start(queue: .global())
         defer { connection.cancel() }
-        guard box.done.wait(timeout: .now() + 8) == .success else {
+        guard box.done.wait(timeout: .now() + timeout) == .success else {
             throw Problem(text: "The fake light controller doesn't answer")
         }
         if let error = box.error { throw error }

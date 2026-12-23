@@ -82,11 +82,17 @@ jobs:
         run: base64 -b 1000 -i out/Nexora.ipa | sed 's/^/IPA64 /'
 
   simulator:
-    name: Tests in the simulator, iOS ${{ matrix.ios }}
+    name: Tests in the simulator, iOS ${{ matrix.ios }}, ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
         ios: [ "18.6", "26.2" ]
+        part: [ controls, pages ]
+        include:   # "controls" takes everything that isn't in PagesUITests, so no test can be left out
+          - part: controls
+            tests: -skip-testing:NexoraUITests/PagesUITests
+          - part: pages
+            tests: -only-testing:NexoraUITests/PagesUITests
     runs-on: macos-15-intel   # the Apple-chip machines were overloaded (December 2026)
     timeout-minutes: 60
     steps:
@@ -125,7 +131,7 @@ jobs:
             -scheme NexoraTests \
             -destination 'platform=iOS Simulator,name=iPhone 16 Pro Max,OS=${{ matrix.ios }}' \
             -derivedDataPath build \
-            -resultBundlePath results.xcresult > test.log 2>&1
+            ${{ matrix.tests }} > test.log 2>&1
           status=$?
           grep -E "(error|warning): |Test Case .* (passed|failed)|Quick swipe|Zones that|Executed [0-9]+ test|\*\* TEST" test.log | awk '!seen[$0]++' | head -150
           [ $status -eq 0 ] || { echo "----- last lines -----"; tail -60 test.log; }
@@ -134,25 +140,18 @@ jobs:
       - name: Pictures from the tests
         if: always()
         run: |
-          xcrun xcresulttool export attachments --path results.xcresult --output-path shots || exit 0
-          python3 - <<'PY'
-          import base64, json, pathlib, subprocess
-          for test in json.load(open('shots/manifest.json')):
-              for item in test['attachments']:
-                  source = pathlib.Path('shots') / item['exportedFileName']
-                  if source.suffix.lower() not in ('.png', '.heic', '.jpg', '.jpeg'): continue
-                  small = source.with_suffix('.small.jpg')
-                  subprocess.run(['sips', '-Z', '1200', '-s', 'format', 'jpeg', '-s', 'formatOptions', '60', str(source), '--out', str(small)], check=True, stdout=subprocess.DEVNULL)
-                  print('PICTURE', item['suggestedHumanReadableName'])
-                  data = base64.b64encode(small.read_bytes()).decode()
-                  for i in range(0, len(data), 1000): print('JPG64', data[i:i + 1000])
-          PY
+          for file in shots/*.jpg; do
+            [ -e "$file" ] || exit 0
+            sips -Z 1200 -s format jpeg -s formatOptions 60 "$file" --out small.jpg > /dev/null
+            echo "PICTURE $(basename "$file" .jpg)"
+            base64 -b 1000 -i small.jpg | sed 's/^/JPG64 /'
+          done
 
       - name: Upload the results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Simulator-results-${{ matrix.ios }}
+          name: Simulator-results-${{ matrix.ios }}-${{ matrix.part }}
           path: |
             test.log
             fake.log

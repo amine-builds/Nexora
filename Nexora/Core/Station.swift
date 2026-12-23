@@ -239,6 +239,8 @@ final class Station {
                 let host = LocalHTTP.normalizeHost(settings.value.controllerHost)
                 return try await local.send(host: host, method: method, path: path, form: form, timeout: 6)
             } catch {
+                // Called off by the app itself, for a newer change or because the page was left. The connection is fine.
+                if Task.isCancelled { throw CancellationError() }
                 Task { await refreshLink() }
                 throw StationError.unreachable
             }
@@ -373,10 +375,11 @@ final class Station {
         }
     }
 
+    /// Sends one code by hand. As POST, see LocalHTTP.send.
     @discardableResult
     func irTry(_ code: String) async -> Bool {
         do {
-            ir = try await fetch(IRState.self, "/api/ir/send?code=" + FormEncoding.escape(code))
+            ir = try await fetch(IRState.self, "/api/ir/send?code=" + FormEncoding.escape(code), method: "POST")
             return true
         } catch {
             show(error)
@@ -386,12 +389,13 @@ final class Station {
 
     // MARK: - Remotes
 
-    /// One press of a remote's key. It's sent once: without an answer nobody knows whether it arrived.
+    /// One press of a remote's key. It's sent once (as POST, see LocalHTTP.send): without an answer nobody knows
+    /// whether it arrived.
     @discardableResult
     func sendKey(_ key: RemoteKey) async -> Bool {
         let code = key.orig.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            ir = try await fetch(IRState.self, "/api/ir/send?code=" + FormEncoding.escape(code))
+            ir = try await fetch(IRState.self, "/api/ir/send?code=" + FormEncoding.escape(code), method: "POST")
             return true
         } catch StationError.unreachable, StationError.timeout {
             show("No answer. The key may have been sent anyway.")
@@ -581,6 +585,7 @@ final class Station {
     }
 
     func show(_ error: Error) {
+        if error is CancellationError { return }
         show(Station.message(for: error))
     }
 

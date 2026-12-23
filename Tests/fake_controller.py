@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for the light controller, for the simulator tests. Answers like the ESP32 (one request per connection)
 and remembers every command. The tests steer it through /test/..."""
-import json, socket, socketserver, sys, threading, time
+import json, pathlib, re, socket, socketserver, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -12,7 +12,7 @@ lock = threading.Lock()
 world = {}
 
 def reset():
-    world.update(commands=[], reads=0, fail=False, mute=False, old=False, down=0.0,
+    world.update(commands=[], reads=0, fail=False, mute=False, slow=0.0, old=False, down=0.0,
                  timer={"clock": True, "tz": "", "sleep": None, "wake": {"on": False, "time": "07:00", "days": 31, "fade": 30, "next": -1}},
                  light={"on": True, "label": "Warm White", "sceneIndex": 0, "balance": 30, "brightness": 50,
                         "r": 0, "g": 0, "b": 0, "type": 0, "leds": True},
@@ -51,6 +51,12 @@ REMOTES = [{"name": "Fan", "keys": [{"name": "Power", "orig": "0x00FF02FD", "gen
                                     {"name": "", "orig": "0x00FFC23D", "gen": ""}, {"name": "", "orig": "", "gen": ""}]},
            {"name": "Remote 2", "keys": []}, {"name": "Remote 3", "keys": []}]
 
+def picture(name):
+    """What the simulator shows right now, for looking at it later."""
+    folder = pathlib.Path("shots"); folder.mkdir(exist_ok=True)
+    file = folder / (re.sub(r"[^\w ,-]", "", name) + ".jpg")
+    subprocess.run(["xcrun", "simctl", "io", "booted", "screenshot", "--type=jpeg", str(file)], check=True, capture_output=True, timeout=50)
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -63,8 +69,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
         self.close_connection = True
 
+    def do_POST(self):                                          # the ESP32 takes the values from the address either way
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.do_GET()
+
     def do_GET(self):
         url = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == "/test/shot":                            # outside the lock, so the app still gets its answers
+            try: picture(q.get("name", "picture")); return self.answer(200, "ok", "text/plain")
+            except Exception as problem: print("no picture:", problem, flush=True); return self.answer(500, "no picture", "text/plain")
         with lock:
             if url.path == "/test/reset": reset(); return self.answer(200, "ok", "text/plain")
             if url.path == "/test/commands": return self.answer(200, "\n".join(world["commands"]), "text/plain")
@@ -75,8 +88,9 @@ class Handler(BaseHTTPRequestHandler):
             if time.time() < world["down"]:                                                             # power cut
                 self.close_connection = True; self.connection.shutdown(socket.SHUT_RDWR); return
             if url.path == "/api/timer" and world["old"]: return self.answer(404, "not found", "text/plain")
-            if url.path == "/test/mode":                                                                # fail: error 500, mute: no answer
-                world.update(fail=q.get("fail") == "1", mute=q.get("mute") == "1"); return self.answer(200, "ok", "text/plain")
+            if url.path == "/test/mode":                      # fail: error 500, mute: no answer, slow: seconds until the answer
+                world.update(fail=q.get("fail") == "1", mute=q.get("mute") == "1", slow=float(q.get("slow", 0)))
+                return self.answer(200, "ok", "text/plain")
             command = bool(url.query) and url.path in ("/api/state", "/api/ir/cmd", "/api/ir/send", "/api/timer")
             if command:
                 world["commands"].append(f"{url.path[5:]} {url.query}")
@@ -101,7 +115,10 @@ class Handler(BaseHTTPRequestHandler):
             if command and world["mute"]:                       # the command arrived, but the answer gets lost
                 self.close_connection = True
                 self.connection.shutdown(socket.SHUT_RDWR); return
-        self.answer(200, body)
+            pause = world["slow"] if command else 0
+        time.sleep(pause)
+        try: self.answer(200, body)
+        except OSError: self.close_connection = True            # the app didn't wait for it
 
     def log_message(self, *args): pass
 

@@ -7,7 +7,7 @@ import Foundation
 @MainActor
 enum ControllerCall {
     /// A harmless read finds the way first (home, then EMQX). The command is then sent once, over that way,
-    /// and never repeated, so nothing can run twice.
+    /// and never repeated, so nothing can run twice. At home that takes a POST, see LocalHTTP.send.
     static func run(_ command: (LightState) -> String) async throws -> LightState {
         let settings = SettingsStore().value
         let host = LocalHTTP.normalizeHost(settings.controllerHost)
@@ -17,7 +17,7 @@ enum ControllerCall {
            let now = try? Station.decode(LightState.self, from: reply.body) {
             let path = command(now)
             let answer = try await once {
-                try await local.send(host: host, method: "GET", path: path, form: nil, timeout: 6)
+                try await local.send(host: host, method: "POST", path: path, form: nil, timeout: 6)
             }
             return try decode(LightState.self, from: answer)
         }
