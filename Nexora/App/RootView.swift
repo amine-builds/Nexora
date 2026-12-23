@@ -41,8 +41,11 @@ struct RootView: View {
             }
         }
         .task(id: station.link) {
-            // The light needs the iPhone's time zone, whatever page is open.
+            // Whatever page is open: the light needs the iPhone's time zone, and Siri the names of the remote keys.
             await station.pollTimer()
+            if station.isConnected && station.remotes.isEmpty {
+                await station.loadRemotes()
+            }
         }
         .task {
             // Keep looking, so the app reconnects by itself and notices when you're back home.

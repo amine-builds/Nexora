@@ -412,6 +412,7 @@ final class Station {
         do {
             let payload = try await fetch(RemotesPayload.self, "/api/remotes")
             remotes = payload.remotes.map { $0.normalized() }
+            SavedLists.remember(remotes: remotes)
             return true
         } catch {
             return false
@@ -431,6 +432,7 @@ final class Station {
         do {
             let payload = try await fetch(RemotesPayload.self, "/api/remotes/save", method: "POST", form: FormEncoding.encode(pairs))
             remotes = payload.remotes.map { $0.normalized() }
+            SavedLists.remember(remotes: remotes)
             return true
         } catch {
             show(error)
@@ -452,8 +454,13 @@ final class Station {
         }
         guard reply.status == 200, let fresh = try? Station.decode(StationInfo.self, from: reply.body) else { return }
         infoMissingAt = nil
+        take(fresh)
+    }
+
+    private func take(_ fresh: StationInfo) {
         info = fresh
         infoAt = Date()
+        SavedLists.remember(scenes: fresh.scenes ?? [])
     }
 
     /// When the ESP32 stops answering, Overview moves on to Adafruit IO, then ThingSpeak.
@@ -465,8 +472,7 @@ final class Station {
 
     private func receiveInfo(_ data: Data) {
         guard let fresh = try? Station.decode(StationInfo.self, from: data) else { return }
-        info = fresh
-        infoAt = Date()
+        take(fresh)
     }
 
     /// In order: the ESP32's own /api/info, then Adafruit IO, then ThingSpeak.

@@ -98,6 +98,7 @@ GitHub Actions on `macos-15` with Xcode 26.3: XcodeGen makes the project from `p
 - Sliders move only when you hold their thumb. A finger beside it scrolls the page.
 - Timer: a sleep timer and a wake-up light, with your own times, days and fade lengths (needs firmware 2026-12-24-nexora-1.5).
 - Buttons for the saved keys of your remotes, on the Remotes tab.
+- Siri and Shortcuts: light on, off, on or off, brightness, scene, remote key and sleep timer, at home and away, without opening the app. Phrases such as "Turn off the light with Nexora" work right away.
 - Charts for humidity, pressure, eCO₂ and TVOC. Lines no longer bridge an outage.
 - The app goes back to "At home" by itself, and notices a dead connection to EMQX.
 - Overview keeps the light's status up to date, and its sun and moon follow the location saved for the widget.
