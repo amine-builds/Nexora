@@ -40,8 +40,15 @@ struct OverviewView: View {
                 try? await Task.sleep(nanoseconds: station.link == .away ? 3_000_000_000 : 2_000_000_000)
             }
         }
+        .task(id: station.link) {
+            // For the "Light studio" button below.
+            while !Task.isCancelled {
+                await station.pollLight()
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+            }
+        }
         .task {
-            // Adafruit IO every 20 s; ThingSpeak limits itself to about every 2 minutes.
+            // Adafruit IO every 20 s, if it's needed; ThingSpeak limits itself to about every 2 minutes.
             while !Task.isCancelled {
                 await refreshCloud(force: false)
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
@@ -50,7 +57,10 @@ struct OverviewView: View {
     }
 
     func refreshCloud(force: Bool) async {
-        await station.adafruit.refresh(settings: settings.value, force: force)
+        // While the ESP32 itself delivers the readings, asking Adafruit IO once is enough.
+        if force || !station.adafruit.asked || station.readings.source != .controller {
+            await station.adafruit.refresh(settings: settings.value, force: force)
+        }
         await history.refresh(settings: settings.value, force: force)
         station.shareWithWidget()
     }
@@ -72,12 +82,19 @@ struct OverviewView: View {
 // MARK: - Outdoor
 
 struct OutdoorCard: View {
+    @Environment(SettingsStore.self) var settings
     let value: Double?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 300)) { context in
-            card(day: Sun.isDay(context.date))
+            card(day: isDay(context.date))
         }
+    }
+
+    /// With the spot saved for the widget, sun and moon change at its sunrise and sunset. Without one it's a guess.
+    func isDay(_ date: Date) -> Bool {
+        guard settings.value.homeConfigured else { return Sun.isDay(date) }
+        return SkyMath.day(for: date, spot: SkySpot(settings: settings.value)).isDay(at: date)
     }
 
     func card(day: Bool) -> some View {
@@ -359,30 +376,45 @@ struct HistoryCard: View {
     @Environment(HistoryStore.self) var history
     @Environment(SettingsStore.self) var settings
     @Binding var range: HistoryRange
+    @State var metric: HistoryMetric = .temperature
 
     var body: some View {
-        let series = history.series(for: range)
+        let lines = self.lines
         VStack(alignment: .leading, spacing: 14) {
-            SectionHeader(title: "Temperature history", subtitle: "From ThingSpeak · a point every 10 min")
-            SegmentedPicker(options: HistoryRange.allCases.map { SegmentOption(value: $0, title: $0.title) },
-                            selection: $range)
-            legend(series)
-            if series.isEmpty {
+            SectionHeader(title: "\(metric.title) history", subtitle: "From ThingSpeak · a point every 10 min")
+            VStack(spacing: 8) {
+                SegmentedPicker(options: HistoryMetric.allCases.map { SegmentOption(value: $0, title: $0.short) },
+                                selection: $metric)
+                SegmentedPicker(options: HistoryRange.allCases.map { SegmentOption(value: $0, title: $0.title) },
+                                selection: $range)
+            }
+            HStack(spacing: 16) {
+                ForEach(lines) { line in
+                    LegendDot(color: line.color, text: line.name + " " + metric.text(line.dots.last?.value))
+                }
+            }
+            if lines.allSatisfy({ $0.dots.isEmpty }) {
                 placeholder
             } else {
-                HistoryChart(points: series, range: range)
+                HistoryChart(lines: lines, metric: metric, range: range)
                     .frame(height: 170)
             }
         }
         .card()
     }
 
-    func legend(_ series: [HistoryStore.Point]) -> some View {
-        let inside = series.last(where: { $0.indoor != nil })?.indoor
-        let outside = series.last(where: { $0.outdoor != nil })?.outdoor
-        return HStack(spacing: 16) {
-            LegendDot(color: Theme.inside, text: "Inside " + (inside.map { String(format: "%.1f°", $0) } ?? "—"))
-            LegendDot(color: Theme.outside, text: "Outside " + (outside.map { String(format: "%.1f°", $0) } ?? "—"))
+    /// Temperatures: inside and outside. Everything else: one line.
+    var lines: [HistoryLine] {
+        let points = history.series(for: range)
+        func line(_ name: String, _ color: Color, _ value: KeyPath<HistoryStore.Point, Double?>) -> HistoryLine {
+            HistoryLine(name: name, color: color, dots: HistoryStore.line(name, points, value, gap: range.gap))
+        }
+        switch metric {
+        case .temperature: return [line("Inside", Theme.inside, \.indoor), line("Outside", Theme.outside, \.outdoor)]
+        case .humidity: return [line("Latest", Theme.inside, \.humidity)]
+        case .pressure: return [line("Latest", Theme.inside, \.pressure)]
+        case .eco2: return [line("Latest", Theme.inside, \.eco2)]
+        case .tvoc: return [line("Latest", Theme.inside, \.tvoc)]
         }
     }
 
@@ -419,50 +451,51 @@ struct LegendDot: View {
     }
 }
 
+struct HistoryLine: Identifiable {
+    let name: String
+    let color: Color
+    let dots: [HistoryStore.Dot]
+
+    var id: String { name }
+}
+
 struct HistoryChart: View {
-    let points: [HistoryStore.Point]
+    let lines: [HistoryLine]
+    let metric: HistoryMetric
     let range: HistoryRange
 
-    var domain: ClosedRange<Double> {
-        var values: [Double] = []
-        for point in points {
-            if let inside = point.indoor { values.append(inside) }
-            if let outside = point.outdoor { values.append(outside) }
-        }
-        let low = (values.min() ?? 0) - 1
-        let high = (values.max() ?? 30) + 1
-        return low...high
-    }
-
     var body: some View {
-        let bounds = domain
+        let bounds = metric.domain(lines.flatMap { line in line.dots.map { $0.value } })
         let low = bounds.lowerBound
         let high = bounds.upperBound
         Chart {
-            ForEach(points) { point in
-                if let inside = point.indoor {
-                    AreaMark(x: .value("Time", point.date),
+            // The shaded area belongs to the first line, and breaks where the line breaks.
+            if let first = lines.first {
+                ForEach(first.dots) { dot in
+                    AreaMark(x: .value("Time", dot.date),
                              yStart: .value("Bottom", low),
-                             yEnd: .value("Inside", inside))
+                             yEnd: .value(first.name, dot.value),
+                             series: .value("Area", dot.run))
                         .foregroundStyle(LinearGradient(colors: [Color(hex: 0xB4E7CD, opacity: 0.5),
                                                                  Color(hex: 0xB4E7CD, opacity: 0)],
                                                         startPoint: .top,
                                                         endPoint: .bottom))
                         .interpolationMethod(.monotone)
-                    LineMark(x: .value("Time", point.date),
-                             y: .value("Temperature", inside),
-                             series: .value("Probe", "Inside"))
-                        .foregroundStyle(Theme.inside)
-                        .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-                        .interpolationMethod(.monotone)
                 }
-                if let outside = point.outdoor {
-                    LineMark(x: .value("Time", point.date),
-                             y: .value("Temperature", outside),
-                             series: .value("Probe", "Outside"))
-                        .foregroundStyle(Theme.outside)
+            }
+            ForEach(lines) { line in
+                ForEach(line.dots) { dot in
+                    LineMark(x: .value("Time", dot.date),
+                             y: .value(metric.title, dot.value),
+                             series: .value("Line", dot.run))
+                        .foregroundStyle(line.color)
                         .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
                         .interpolationMethod(.monotone)
+                    if dot.alone {
+                        PointMark(x: .value("Time", dot.date), y: .value(metric.title, dot.value))
+                            .foregroundStyle(line.color)
+                            .symbolSize(24)
+                    }
                 }
             }
         }
@@ -480,7 +513,7 @@ struct HistoryChart: View {
                 AxisValueLabel()
             }
         }
-        .accessibilityLabel("Indoor and outdoor temperature, \(range.title)")
+        .accessibilityLabel(metric == .temperature ? "Indoor and outdoor temperature, \(range.title)" : "\(metric.title), \(range.title)")
     }
 }
 
@@ -515,7 +548,7 @@ struct QuickLinks: View {
 
     var lightDetail: String {
         guard let light = station.light else { return "Scenes and colors" }
-        return light.on ? "\(light.label) · \(light.brightness) %" : "Off"
+        return light.on ? "\(light.label) · \(light.shownBrightness) %" : "Off"
     }
 }
 

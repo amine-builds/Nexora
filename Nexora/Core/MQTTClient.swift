@@ -35,6 +35,8 @@ final class MQTTClient {
     private var buffer: [UInt8] = []
     private var connectWaiter: CheckedContinuation<Void, Error>?
     private var pingTask: Task<Void, Never>?
+    private var aliveCheck: Task<Void, Never>?
+    private var lastHeard = Date()
     private var packetID: UInt16 = 1
     private var generation = 0
 
@@ -60,6 +62,7 @@ final class MQTTClient {
         }
         guard generation == gen, self.task != nil else { throw MQTTError.closed }
         isConnected = true
+        lastHeard = Date()
         startPing(seconds: Double(keepAlive) * 0.8)
     }
 
@@ -92,6 +95,8 @@ final class MQTTClient {
         generation += 1
         pingTask?.cancel()
         pingTask = nil
+        aliveCheck?.cancel()
+        aliveCheck = nil
         task?.cancel(with: .normalClosure, reason: nil)
         task = nil
         buffer.removeAll()
@@ -151,6 +156,7 @@ final class MQTTClient {
                 guard let self, self.task === task else { return }
                 switch result {
                 case .success(let message):
+                    self.lastHeard = Date()
                     switch message {
                     case .data(let data):
                         self.buffer.append(contentsOf: data)
@@ -188,7 +194,23 @@ final class MQTTClient {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 guard let self, !Task.isCancelled, self.generation == gen else { return }
-                self.send([0xC0, 0x00])
+                self.checkAlive()
+            }
+        }
+    }
+
+    /// Sends a ping. If nothing at all comes back within 5 s, the connection is dead, even if iOS hasn't noticed.
+    func checkAlive() {
+        guard isConnected, aliveCheck == nil else { return }
+        let gen = generation
+        let asked = Date()
+        send([0xC0, 0x00])   // PINGREQ
+        aliveCheck = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard let self, !Task.isCancelled, self.generation == gen else { return }
+            self.aliveCheck = nil
+            if self.lastHeard < asked {
+                self.connectionLost(MQTTError.timeout)
             }
         }
     }

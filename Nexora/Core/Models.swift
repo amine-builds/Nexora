@@ -12,6 +12,11 @@ struct LightState: Decodable, Equatable {
     var b: Int
     var type: Int
     var leds: Bool
+    /// Only while the sleep timer dims the light or the wake-up brightens it. Older firmware never sends it.
+    var fade: LightFade?
+
+    /// What the light shows right now, also during a fade.
+    var shownBrightness: Int { fade?.level ?? brightness }
 
     /// Static scene showing an RGB color (white channels are off then).
     var isColor: Bool { r != 0 || g != 0 || b != 0 }
@@ -20,6 +25,40 @@ struct LightState: Decodable, Equatable {
     var usesWhiteBalance: Bool { !isColor && (type == 0 || type == 1) }
 
     var hex: String { String(format: "%02lx%02lx%02lx", r, g, b) }
+}
+
+struct LightFade: Decodable, Equatable {
+    /// "sleep" or "wake"
+    var kind: String
+    /// Percent
+    var level: Int
+}
+
+/// GET /api/timer on the light controller (firmware 2026-12-24-nexora-1.5 and later).
+struct TimerState: Decodable, Equatable {
+    struct Sleep: Decodable, Equatable {
+        /// Seconds until the light is off.
+        var left: Int
+        var fade: Int
+    }
+
+    struct Wake: Decodable, Equatable {
+        var on: Bool
+        /// "07:00", in the light's time zone.
+        var time: String
+        /// A sum: 1 = Monday, 2 = Tuesday … 64 = Sunday.
+        var days: Int
+        var fade: Int
+        /// Seconds until the light is at full brightness, or -1.
+        var next: Int
+    }
+
+    /// False: no internet since the last start, so the light controller doesn't know the time.
+    var clock: Bool
+    /// The time zone rule from the iPhone, empty before the first one.
+    var tz: String
+    var sleep: Sleep?
+    var wake: Wake
 }
 
 /// GET /api/ir/state on the light controller.

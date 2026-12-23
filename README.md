@@ -18,9 +18,11 @@ No passwords or keys are in this repo or in the build. You type them in the app 
 | Where you are | Path | Needs |
 |---|---|---|
 | Home Wi-Fi | iPhone → light controller (`light-controller.local`) | The light controller firmware |
-| Away | iPhone → EMQX → hub ESP32 → light controller | The hub sketch |
+| Away | iPhone → EMQX → light controller (its own relay task) | The EMQX login in the sketch |
 | Anywhere | iPhone → Adafruit IO (readings, group `room-temperature`, every 20 s) | Adafruit IO username and AIO key |
 | Anywhere | iPhone → ThingSpeak (history chart, and readings as a last resort) | ThingSpeak channel ID and Read API Key |
+
+At home the app also gives the light controller the iPhone's time zone, for the wake-up light.
 
 Overview takes its readings in this order: the ESP32's `/api/info` (every 2 s at home, 3 s away; eCO₂ and TVOC change every second, the rest every 20 s), then Adafruit IO, then ThingSpeak.
 
@@ -49,25 +51,56 @@ Read-only JSON. A reading is `null` while its sensor is offline or warming up.
 
 Older firmware answers 404; the app then uses Adafruit IO, then ThingSpeak, and asks again after a minute.
 
-### Hub relay over MQTT (EMQX)
+### `/api/timer` (firmware 2026-12-24-nexora-1.5 and later)
+
+Sleep timer and wake-up light. Nothing switches by itself unless it was set here.
+
+| Request | What it does |
+|---|---|
+| `/api/timer` | Status |
+| `/api/timer?sleep=30&fade=10` | Light off in 30 min (1–720), dims during the last 10 min (0–60). `sleep=0` cancels |
+| `/api/timer?wake=1&time=07:00&days=31&fade=20` | Wake-up light, at full brightness at 07:00 after a 20 min fade-in (0–60). `days` is a sum: 1 = Monday, 2 = Tuesday … 64 = Sunday. `wake=0` switches it off |
+| `/api/timer?tz=LOC-1` | The iPhone's time zone as a rule (here UTC+1) |
+
+```json
+{"clock":true,"tz":"LOC-1","sleep":{"left":1742,"fade":10},"wake":{"on":true,"time":"07:00","days":31,"fade":20,"next":30512}}
+```
+
+A request with a mistake changes nothing and answers 400 with `{"error":"…"}`. While a fade runs, `/api/state` also has `"fade":{"kind":"sleep","level":35}`: what the light shows right now, in percent.
+
+### Relay over MQTT (EMQX)
+
+The light controller connects to EMQX itself. It needs no second ESP32.
 
 The app connects with secure WebSocket (port 8084, path `/mqtt`). All topics start with `nexora/`.
 
 | Topic | Who publishes | Payload |
 |---|---|---|
 | `nexora/req` | app | `{"id":"a1b2c3d4","r":"nexora/res/<client>","m":"GET","p":"/api/state?on=1","b":""}` — `b` is the form body for `POST` |
-| `nexora/res/<client>` | hub | `{"id":"a1b2c3d4","s":200,"t":1234,"b":"<response body>"}` — `t` is `X-Log-Total` (only for `/log`) |
-| `nexora/status` | hub, retained | `online`, with `offline` as its last will |
+| `nexora/res/<client>` | light controller | `{"id":"a1b2c3d4","s":200,"t":1234,"b":"<response body>"}` — `t` is `X-Log-Total` (only for `/log`) |
+| `nexora/status` | light controller, retained | `online`, with `offline` as its last will |
 
-Away, the app asks for `/api/info` through the hub like any other request.
+Away, the app asks for `/api/info` the same way, like any other request.
 
-The hub only forwards paths that start with `/api/` or `/log`. Answers can reach about 9 KB (the log); the hub streams them, so its MQTT buffer only needs to fit the requests.
+The relay only forwards paths that start with `/api/` or `/log`. Answers can reach about 9 KB (the log); it streams them, so its MQTT buffer only needs to fit the requests.
 
 ## Build
 
 GitHub Actions on `macos-15`: XcodeGen makes the project from `project.yml`, then `xcodebuild` builds without signing and the app is zipped into `Nexora.ipa`. See `.github/workflows/build.yml`.
 
+`.github/workflows/test-build.yml` builds test versions from the work branch and runs the tests in the iPhone simulator, against a small stand-in for the light controller (`Tests/fake_controller.py`). It publishes no release and uses up no build number.
+
 ## What's new
+
+### 1.5
+
+- Tap the bulb to switch the light. The toggle is gone.
+- Sliders move only when you hold their thumb. A finger beside it scrolls the page.
+- Timer: a sleep timer and a wake-up light, with your own times, days and fade lengths (needs firmware 2026-12-24-nexora-1.5).
+- Buttons for the saved keys of your remotes, on the Remotes tab.
+- Charts for humidity, pressure, eCO₂ and TVOC. Lines no longer bridge an outage.
+- The app goes back to "At home" by itself, and notices a dead connection to EMQX.
+- Overview keeps the light's status up to date, and its sun and moon follow the location saved for the widget.
 
 ### 1.4.1
 - Widget: reads the app's settings in more ways, so it works with more kinds of signing (the app saves the widget's copy in its own Keychain group and in a team-wide one; the widget looks in every group it may open).

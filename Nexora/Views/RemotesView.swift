@@ -20,6 +20,7 @@ struct RemotesView: View {
                 if drafts.count == 3 && baseline.count == 3 {
                     VStack(spacing: 14) {
                         remotePicker
+                        sendCard
                         editorCard
                     }
                     .disabled(!station.isConnected)
@@ -90,6 +91,33 @@ struct RemotesView: View {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(Theme.border, lineWidth: 1)
         )
+    }
+
+    // MARK: Sending
+
+    /// One button for every saved key of this remote. Unsaved edits don't count.
+    @ViewBuilder
+    var sendCard: some View {
+        let keys = Array(baseline[selected].keys.enumerated()).filter { !$0.element.orig.isEmpty }
+        if !keys.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                SectionHeader(title: "Press a key", subtitle: "Sends the original code, like the remote itself")
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(keys, id: \.offset) { item in
+                        Button {
+                            Task { await station.sendKey(item.element) }
+                        } label: {
+                            Text(item.element.name.isEmpty ? "Key \(item.offset + 1)" : item.element.name)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                    }
+                }
+            }
+            .card()
+        }
     }
 
     // MARK: Editor

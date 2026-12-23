@@ -22,6 +22,7 @@ struct LightingView: View {
                     LightPreview(state: station.light, onToggle: { togglePower() })
                     controlsCard
                     ScenesCard()
+                    TimerCard()
                     ledsCard
                 }
                 .disabled(station.light == nil || !station.isConnected)
@@ -48,7 +49,7 @@ struct LightingView: View {
 
     func sync(_ state: LightState?) {
         guard let state, !editing else { return }
-        brightness = Double(state.brightness)
+        brightness = Double(state.shownBrightness)
         balance = Double(state.balance)
     }
 
@@ -304,7 +305,7 @@ struct LightPreview: View {
                         .foregroundStyle(Theme.ink)
                         .padding(.top, 2)
                     HStack {
-                        Text(state.map { "\($0.brightness)% brightness" } ?? "—")
+                        Text(state.map { "\($0.shownBrightness)% brightness" } ?? "—")
                         Spacer()
                         Text("5 PWM channels")
                     }
@@ -332,7 +333,7 @@ struct LightPreview: View {
 
     var glowOpacity: Double {
         guard let state, state.on else { return 0.25 }
-        return 0.4 + 0.6 * Double(state.brightness) / 100
+        return 0.4 + 0.6 * Double(state.shownBrightness) / 100
     }
 
     var previewColor: Color {

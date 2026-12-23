@@ -31,12 +31,75 @@ enum HistoryRange: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
+    /// Longer than this without a reading: the line starts anew instead of bridging the outage.
+    var gap: TimeInterval {
+        switch self {
+        case .day: return 30 * 60
+        case .week: return 3 * 3_600
+        case .month: return 9 * 3_600
+        }
+    }
+
     var axisFormat: Date.FormatStyle {
         switch self {
         case .day: return .dateTime.hour()
         case .week: return .dateTime.weekday(.abbreviated)
         case .month: return .dateTime.day().month(.abbreviated)
         }
+    }
+}
+
+/// What the history chart shows.
+enum HistoryMetric: String, CaseIterable, Identifiable, Hashable {
+    case temperature, humidity, pressure, eco2, tvoc
+
+    var id: String { rawValue }
+
+    /// For the narrow buttons.
+    var short: String {
+        switch self {
+        case .temperature: return "Temp"
+        case .humidity: return "Humidity"
+        case .pressure: return "Pressure"
+        case .eco2: return "eCO₂"
+        case .tvoc: return "TVOC"
+        }
+    }
+
+    var title: String { self == .temperature ? "Temperature" : short }
+
+    var unit: String {
+        switch self {
+        case .temperature: return "°"
+        case .humidity: return " %"
+        case .pressure: return " hPa"
+        case .eco2: return " ppm"
+        case .tvoc: return " ppb"
+        }
+    }
+
+    /// Space above and below the line.
+    var margin: Double {
+        switch self {
+        case .temperature: return 1
+        case .humidity: return 3
+        case .pressure: return 1
+        case .eco2: return 50
+        case .tvoc: return 20
+        }
+    }
+
+    func text(_ value: Double?) -> String {
+        guard let value else { return "—" }
+        let digits = self == .temperature || self == .pressure ? 1 : 0
+        return String(format: "%.\(digits)f", value) + unit
+    }
+
+    /// The chart's scale. Only temperatures can be below 0.
+    func domain(_ values: [Double]) -> ClosedRange<Double> {
+        guard let least = values.min(), let most = values.max() else { return 0...30 }
+        let low = least - margin
+        return (self == .temperature ? low : max(0, low))...(most + margin)
     }
 }
 
@@ -50,6 +113,20 @@ final class HistoryStore {
         var indoor: Double?
         var outdoor: Double?
         var bme: Double?
+        var humidity: Double?
+        var pressure: Double?
+        var eco2: Double?
+        var tvoc: Double?
+    }
+
+    /// One point of a line. A new run starts after an outage.
+    struct Dot: Identifiable {
+        var id: String
+        var date: Date
+        var value: Double
+        var run: String
+        /// Alone in its run: a line can't show it.
+        var alone: Bool
     }
 
     struct Latest: Codable, Equatable {
@@ -64,6 +141,8 @@ final class HistoryStore {
     }
 
     private struct Cache: Codable {
+        /// 2 since app 1.5: with humidity, pressure, eCO₂ and TVOC. Missing in older files.
+        var version: Int?
         var channel: String
         var points: [Point]
         var latest: Latest?
@@ -91,6 +170,7 @@ final class HistoryStore {
     private(set) var problem: String?
 
     @ObservationIgnored private var channel: String
+    @ObservationIgnored private var cacheVersion: Int
     @ObservationIgnored private var lastFetch: Date?
     private let fileURL: URL
 
@@ -101,10 +181,12 @@ final class HistoryStore {
         let url = base.appendingPathComponent("thingspeak-history.json")
         fileURL = url
         if let data = try? Data(contentsOf: url), let cache = try? JSONDecoder().decode(Cache.self, from: data) {
+            cacheVersion = cache.version ?? 1
             channel = cache.channel
             points = cache.points
             latest = cache.latest
         } else {
+            cacheVersion = 1
             channel = ""
             points = []
             latest = nil
@@ -124,8 +206,9 @@ final class HistoryStore {
             channel = settings.thingSpeakChannel
         }
 
+        // Points saved by older versions only have temperatures: get all 31 days once more.
         var days = 31
-        if let newest = points.last?.date {
+        if cacheVersion >= 2, let newest = points.last?.date {
             let gap = Date().timeIntervalSince(newest)
             days = min(31, max(1, Int((gap / 86_400).rounded(.up))))
         }
@@ -158,6 +241,7 @@ final class HistoryStore {
                 return
             }
             merge(feed.feeds)
+            cacheVersion = 2
             lastFetch = Date()
             problem = nil
             save()
@@ -181,8 +265,31 @@ final class HistoryStore {
                          date: Date(timeIntervalSince1970: (Double(key) + 0.5) * bucket),
                          indoor: HistoryStore.average(group.compactMap { $0.indoor }),
                          outdoor: HistoryStore.average(group.compactMap { $0.outdoor }),
-                         bme: HistoryStore.average(group.compactMap { $0.bme }))
+                         bme: HistoryStore.average(group.compactMap { $0.bme }),
+                         humidity: HistoryStore.average(group.compactMap { $0.humidity }),
+                         pressure: HistoryStore.average(group.compactMap { $0.pressure }),
+                         eco2: HistoryStore.average(group.compactMap { $0.eco2 }),
+                         tvoc: HistoryStore.average(group.compactMap { $0.tvoc }))
         }
+    }
+
+    /// One line of the chart. Outages count for each sensor on its own.
+    nonisolated static func line(_ name: String, _ points: [Point], _ value: KeyPath<Point, Double?>, gap: TimeInterval) -> [Dot] {
+        var dots: [Dot] = []
+        var run = 0
+        for point in points {
+            guard let number = point[keyPath: value] else { continue }
+            if let last = dots.last, point.date.timeIntervalSince(last.date) > gap {
+                run += 1
+            }
+            dots.append(Dot(id: "\(name) \(point.id)", date: point.date, value: number, run: "\(name) \(run)", alone: false))
+        }
+        for index in dots.indices {
+            let before = index > 0 && dots[index - 1].run == dots[index].run
+            let after = index + 1 < dots.count && dots[index + 1].run == dots[index].run
+            dots[index].alone = !before && !after
+        }
+        return dots
     }
 
     private static func average(_ values: [Double]) -> Double? {
@@ -208,7 +315,11 @@ final class HistoryStore {
                                          date: date,
                                          indoor: HistoryStore.number(entry.field6),
                                          outdoor: HistoryStore.number(entry.field7),
-                                         bme: HistoryStore.number(entry.field1))
+                                         bme: HistoryStore.number(entry.field1),
+                                         humidity: HistoryStore.number(entry.field2),
+                                         pressure: HistoryStore.number(entry.field3),
+                                         eco2: HistoryStore.number(entry.field5),
+                                         tvoc: HistoryStore.number(entry.field4))
             if newest == nil || date > (newest?.date ?? .distantPast) {
                 newest = Latest(date: date,
                                 bmeTemp: HistoryStore.number(entry.field1),
@@ -228,7 +339,7 @@ final class HistoryStore {
     }
 
     private func save() {
-        let cache = Cache(channel: channel, points: points, latest: latest)
+        let cache = Cache(version: cacheVersion, channel: channel, points: points, latest: latest)
         guard let data = try? JSONEncoder().encode(cache) else { return }
         try? data.write(to: fileURL, options: [.atomic])
     }

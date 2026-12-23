@@ -301,7 +301,7 @@ struct SettingsEditor: View {
                     Text(error)
                         .foregroundStyle(Theme.dangerText)
                 } else {
-                    Text("The app user from your deployment's Authentication list (not the hub's).")
+                    Text("The app user from your deployment's Authentication list (not the light controller's).")
                 }
             }
         case .adafruit:

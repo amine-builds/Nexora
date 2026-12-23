@@ -17,6 +17,10 @@ final class Station {
     private(set) var hubOnline: Bool?
 
     private(set) var light: LightState?
+    private(set) var timer: TimerState?
+    private(set) var timerAt: Date?
+    /// The light controller answered, but its firmware has no timer yet.
+    private(set) var timerMissing = false
     private(set) var ir: IRState?
     private(set) var remotes: [RemoteProfile] = []
     private(set) var info: StationInfo?
@@ -33,9 +37,12 @@ final class Station {
     @ObservationIgnored private var refreshing = false
     @ObservationIgnored private var refreshAgain = false
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var onWiFi = false
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var lightSeq = 0
     @ObservationIgnored private var infoMissingAt: Date?
+    @ObservationIgnored private var timerMissingAt: Date?
+    @ObservationIgnored private var timerSeq = 0
     @ObservationIgnored private var logCursor = 0
     @ObservationIgnored private var logPartial: [UInt8] = []
     @ObservationIgnored private var logNextID = 0
@@ -82,10 +89,13 @@ final class Station {
     private func checkLink() async {
         let current = settings.value
         let host = LocalHTTP.normalizeHost(current.controllerHost)
+        let seq = lightSeq
         if let reply = try? await local.send(host: host, method: "GET", path: "/api/state", form: nil, timeout: 2.5),
            reply.status == 200,
            let state = try? Station.decode(LightState.self, from: reply.body) {
-            light = state
+            if seq == lightSeq {   // no newer command was sent in the meantime
+                light = state
+            }
             if link != .home {
                 link = .home
                 linkNote = nil
@@ -114,7 +124,7 @@ final class Station {
                 linkNote = relayError
                 return
             }
-            // EMQX sends the hub's retained status right after subscribing.
+            // EMQX sends the light controller's retained status right after subscribing.
             var waited = 0
             while hubOnline == nil && waited < 20 {
                 try? await Task.sleep(nanoseconds: 100_000_000)
@@ -131,10 +141,10 @@ final class Station {
             linkNote = nil
         case .some(false):
             link = .offline
-            linkNote = "Your hub ESP32 is offline."
+            linkNote = "Your light controller is offline."
         case .none:
             link = .offline
-            linkNote = "Your hub ESP32 hasn't connected to EMQX yet."
+            linkNote = "Your light controller hasn't connected to EMQX yet."
         }
     }
 
@@ -153,13 +163,23 @@ final class Station {
 
     private func startPathMonitor() {
         let monitor = NWPathMonitor()
-        monitor.pathUpdateHandler = { [weak self] _ in
+        monitor.pathUpdateHandler = { [weak self] path in
+            let wifi = path.status == .satisfied && path.availableInterfaces.contains { $0.type == .wifi }
             Task { @MainActor [weak self] in
+                self?.onWiFi = wifi
                 await self?.refreshLink()
             }
         }
         monitor.start(queue: DispatchQueue(label: "nexora.network"))
         pathMonitor = monitor
+    }
+
+    /// Every 15 s while the app is open. Offline it tries everything again. Away on Wi-Fi it only looks whether
+    /// the light controller answers at home; the EMQX connection stays up meanwhile.
+    func lookForHome() async {
+        if link == .offline || (link == .away && onWiFi) {
+            await refreshLink()
+        }
     }
 
     func appBecameActive() {
@@ -181,6 +201,7 @@ final class Station {
         hubOnline = nil
         relayError = nil
         infoMissingAt = nil
+        timerMissingAt = nil
         link = .connecting
         Task { await refreshLink() }
         Task { await history.refresh(settings: settings.value, force: true) }
@@ -199,13 +220,13 @@ final class Station {
     var relayStatus: (text: String, ok: Bool) {
         guard settings.value.relayConfigured else { return ("not set up", false) }
         switch link {
-        case .away: return ("hub online", true)
+        case .away: return ("controller online", true)
         case .home: return ("ready", true)
         case .connecting: return ("checking", false)
         case .offline:
             if relayError != nil { return ("can't connect", false) }
-            if hubOnline == false { return ("hub offline", false) }
-            return ("waiting for hub", false)
+            if hubOnline == false { return ("controller offline", false) }
+            return ("waiting for controller", false)
         }
     }
 
@@ -275,6 +296,59 @@ final class Station {
         return seq == lightSeq
     }
 
+    // MARK: - Sleep timer and wake-up light
+
+    /// Firmware before 2026-12-24-nexora-1.5 has no /api/timer; a 404 is remembered for a minute.
+    func pollTimer() async {
+        guard isConnected else { return }
+        if let missing = timerMissingAt, Date().timeIntervalSince(missing) < 60 { return }
+        let seq = timerSeq
+        guard let reply = try? await request("/api/timer"), seq == timerSeq else { return }
+        if reply.status == 404 {
+            timerMissing = true
+            timerMissingAt = Date()
+            timer = nil
+            return
+        }
+        guard reply.status == 200, let fresh = try? Station.decode(TimerState.self, from: reply.body) else { return }
+        timerMissing = false
+        timerMissingAt = nil
+        take(fresh)
+        await shareTimeZone()
+    }
+
+    /// At home, iPhone and light are in the same place, so the light gets the iPhone's time zone.
+    /// The very first one it takes from anywhere.
+    private func shareTimeZone() async {
+        guard let known = timer?.tz, link == .home || known.isEmpty else { return }
+        let rule = TimeZoneRule.make().text
+        guard known != rule else { return }
+        if let fresh = try? await fetch(TimerState.self, "/api/timer?tz=" + FormEncoding.escape(rule)) {
+            take(fresh)
+        }
+    }
+
+    @discardableResult
+    func setTimer(_ query: String) async -> Bool {
+        timerSeq += 1
+        let seq = timerSeq
+        do {
+            let fresh = try await fetch(TimerState.self, "/api/timer?" + query)
+            if seq == timerSeq {
+                take(fresh)
+            }
+            return true
+        } catch {
+            show(error)
+            return false
+        }
+    }
+
+    private func take(_ fresh: TimerState) {
+        timer = fresh
+        timerAt = Date()
+    }
+
     var sceneNames: [String] {
         if let names = info?.scenes, !names.isEmpty {
             return names
@@ -311,6 +385,22 @@ final class Station {
     }
 
     // MARK: - Remotes
+
+    /// One press of a remote's key. It's sent once: without an answer nobody knows whether it arrived.
+    @discardableResult
+    func sendKey(_ key: RemoteKey) async -> Bool {
+        let code = key.orig.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            ir = try await fetch(IRState.self, "/api/ir/send?code=" + FormEncoding.escape(code))
+            return true
+        } catch StationError.unreachable, StationError.timeout {
+            show("No answer. The key may have been sent anyway.")
+            return false
+        } catch {
+            show(error)
+            return false
+        }
+    }
 
     @discardableResult
     func loadRemotes() async -> Bool {

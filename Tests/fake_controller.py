@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for the light controller, for the simulator tests. Answers like the ESP32 (one request per connection)
 and remembers every command. The tests steer it through /test/..."""
-import json, socket, socketserver, sys, threading
+import json, socket, socketserver, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -12,7 +12,8 @@ lock = threading.Lock()
 world = {}
 
 def reset():
-    world.update(commands=[], reads=0, fail=False, mute=False,
+    world.update(commands=[], reads=0, fail=False, mute=False, old=False, down=0.0,
+                 timer={"clock": True, "tz": "", "sleep": None, "wake": {"on": False, "time": "07:00", "days": 31, "fade": 30, "next": -1}},
                  light={"on": True, "label": "Warm White", "sceneIndex": 0, "balance": 30, "brightness": 50,
                         "r": 0, "g": 0, "b": 0, "type": 0, "leds": True},
                  ir={"mode": "idle", "paused": False, "active": False, "index": 0, "total": 0, "rateMs": 300,
@@ -35,6 +36,21 @@ def change_ir(q):
     if "ms" in q: ir["rateMs"] = max(80, min(2000, int(q["ms"])))
     if q.get("do") == "seek": ir.update(index=int(q.get("a", 0)) << 8, total=65536)
 
+def change_timer(q):
+    timer = world["timer"]; wake = timer["wake"]
+    if "tz" in q: timer["tz"] = q["tz"]
+    if "sleep" in q:
+        if q["sleep"] != "0" and not world["light"]["on"]: return "Turn the light on first."
+        timer["sleep"] = {"left": int(q["sleep"]) * 60, "fade": int(q.get("fade", 0))} if q["sleep"] != "0" else None
+    if "wake" in q:
+        wake.update(on=q["wake"] == "1", time=q.get("time", wake["time"]), days=int(q.get("days", wake["days"])), fade=int(q.get("fade", wake["fade"])))
+        wake["next"] = 30000 if wake["on"] else -1
+
+REMOTES = [{"name": "Fan", "keys": [{"name": "Power", "orig": "0x00FF02FD", "gen": "0x00FF629D"},
+                                    {"name": "Speed", "orig": "0x00FF22DD", "gen": ""}, {"name": "No code", "orig": "", "gen": "0x00FF10EF"},
+                                    {"name": "", "orig": "0x00FFC23D", "gen": ""}, {"name": "", "orig": "", "gen": ""}]},
+           {"name": "Remote 2", "keys": []}, {"name": "Remote 3", "keys": []}]
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -54,9 +70,14 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/test/commands": return self.answer(200, "\n".join(world["commands"]), "text/plain")
             if url.path == "/test/reads": return self.answer(200, str(world["reads"]), "text/plain")
             if url.path == "/test/light": change_light(q); return self.answer(200, world["light"])     # like the knob or the remote
+            if url.path == "/test/down": world["down"] = time.time() + float(q["seconds"]); return self.answer(200, "ok", "text/plain")
+            if url.path == "/test/old": world["old"] = True; return self.answer(200, "ok", "text/plain")   # a sketch without /api/timer
+            if time.time() < world["down"]:                                                             # power cut
+                self.close_connection = True; self.connection.shutdown(socket.SHUT_RDWR); return
+            if url.path == "/api/timer" and world["old"]: return self.answer(404, "not found", "text/plain")
             if url.path == "/test/mode":                                                                # fail: error 500, mute: no answer
                 world.update(fail=q.get("fail") == "1", mute=q.get("mute") == "1"); return self.answer(200, "ok", "text/plain")
-            command = bool(url.query) and url.path in ("/api/state", "/api/ir/cmd", "/api/ir/send")
+            command = bool(url.query) and url.path in ("/api/state", "/api/ir/cmd", "/api/ir/send", "/api/timer")
             if command:
                 world["commands"].append(f"{url.path[5:]} {url.query}")
                 if world["fail"]: return self.answer(500, "error", "text/plain")
@@ -67,10 +88,14 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path in ("/api/ir/state", "/api/ir/cmd", "/api/ir/send"):
                 if url.path == "/api/ir/cmd": change_ir(q)
                 body = dict(world["ir"])
+            elif url.path == "/api/timer":
+                wrong = change_timer(q)
+                if wrong: return self.answer(400, {"error": wrong})
+                body = json.loads(json.dumps(world["timer"]))
             elif url.path == "/api/info":
                 body = {"version": "fake-controller", "uptime": 1, "indoor": 21.4, "outdoor": 17.2, "bmeTemp": 21.9,
                         "humidity": 48.0, "pressure": 1013.2, "eco2": 640, "tvoc": 35, "scenes": SCENES}
-            elif url.path == "/api/remotes": body = {"remotes": [{"name": f"Remote {n}", "keys": []} for n in (1, 2, 3)]}
+            elif url.path == "/api/remotes": body = {"remotes": REMOTES}
             elif url.path == "/log": return self.answer(200, "", "text/plain", [("X-Log-Total", "0")])
             else: return self.answer(404, "not found", "text/plain")
             if command and world["mute"]:                       # the command arrived, but the answer gets lost

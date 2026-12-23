@@ -19,7 +19,7 @@ enum StationError: LocalizedError {
         switch self {
         case .offline: return "Not connected to your light controller."
         case .unreachable: return "Couldn't reach the light controller."
-        case .timeout: return "The hub didn't answer in time."
+        case .timeout: return "The light controller didn't answer in time."
         case .badData: return "Got an answer the app couldn't read."
         case .http(let code): return "The light controller answered with error \(code)."
         case .message(let text): return text
@@ -109,13 +109,14 @@ struct BrokerAddress {
     }
 }
 
-/// Away from home: requests go app → EMQX → hub ESP32 → light controller, and back.
+/// Away from home: requests go app → EMQX → light controller, and back. (Its relay task answers; it needs no
+/// second ESP32.)
 ///
 /// Topics (all under "nexora/"):
 /// - app publishes  nexora/req           {"id","r","m","p","b"}  (r = reply topic, m = GET/POST, p = path, b = form body)
-/// - hub publishes  nexora/res/<client>  {"id","s","t","b"}      (s = HTTP status, t = X-Log-Total, b = body text)
-/// - hub publishes  nexora/status        "online" / "offline"    (retained, offline is its last will)
-/// - hub publishes  nexora/info          the /api/info JSON      (retained, every 20 s)
+/// - ESP32 publishes nexora/res/<client> {"id","s","t","b"}      (s = HTTP status, t = X-Log-Total, b = body text)
+/// - ESP32 publishes nexora/status       "online" / "offline"    (retained, offline is its last will)
+/// - ESP32 publishes nexora/info         the /api/info JSON      (retained, every 20 s)
 @MainActor
 final class RelayClient {
     var onHubStatus: ((Bool) -> Void)?
@@ -170,14 +171,20 @@ final class RelayClient {
             mqtt.publish(topic: "nexora/req", payload: payload)
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 9_000_000_000)
-                self?.finish(id, with: .failure(StationError.timeout))
+                // This runs after every request. Only if there really was no answer, look whether EMQX is still there.
+                if self?.finish(id, with: .failure(StationError.timeout)) == true {
+                    self?.mqtt.checkAlive()
+                }
             }
         }
     }
 
-    private func finish(_ id: String, with result: Result<HTTPReply, Error>) {
-        guard let continuation = pending.removeValue(forKey: id) else { return }
+    /// True if the request was still waiting.
+    @discardableResult
+    private func finish(_ id: String, with result: Result<HTTPReply, Error>) -> Bool {
+        guard let continuation = pending.removeValue(forKey: id) else { return false }
         continuation.resume(with: result)
+        return true
     }
 
     private func failAll(_ error: Error) {

@@ -171,6 +171,8 @@ final class AdafruitStore {
     private(set) var readings: [AdafruitFeed: AdafruitReading] = [:]
     private(set) var problem: String?
     private(set) var loading = false
+    /// Asked at least once since the app started.
+    @ObservationIgnored private(set) var asked = false
 
     @ObservationIgnored private var feedKeys: [AdafruitFeed: String] = [:]
     @ObservationIgnored private var keysOwner = ""
@@ -190,6 +192,7 @@ final class AdafruitStore {
         }
         if loading { return }
         if !force, let lastFetch, Date().timeIntervalSince(lastFetch) < 15 { return }
+        asked = true
         loading = true
         defer { loading = false }
 

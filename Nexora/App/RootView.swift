@@ -40,13 +40,15 @@ struct RootView: View {
                 break
             }
         }
+        .task(id: station.link) {
+            // The light needs the iPhone's time zone, whatever page is open.
+            await station.pollTimer()
+        }
         .task {
-            // When nothing answered, keep trying so the app reconnects by itself.
+            // Keep looking, so the app reconnects by itself and notices when you're back home.
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
-                if station.link == .offline {
-                    await station.refreshLink()
-                }
+                await station.lookForHome()
             }
         }
     }

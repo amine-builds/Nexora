@@ -51,7 +51,12 @@ enum Fake {
     }
 
     /// Every command the app sent since the last reset, oldest first, such as "state on=0".
+    /// Without the time zone, which the app sends by itself.
     static func commands() throws -> [String] {
+        try allCommands().filter { !$0.hasPrefix("timer tz=") }
+    }
+
+    static func allCommands() throws -> [String] {
         try get("/test/commands").split(separator: "\n").map(String.init)
     }
 }
