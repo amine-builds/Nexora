@@ -86,7 +86,7 @@ The relay only forwards paths that start with `/api/` or `/log`. Answers can rea
 
 ## Build
 
-GitHub Actions on `macos-15` with Xcode 26.3: XcodeGen makes the project from `project.yml`, then `xcodebuild` builds without signing and the app is zipped into `Nexora.ipa`. See `.github/workflows/build.yml`.
+GitHub Actions with Xcode 27.2 (the `xcode-27` machines): XcodeGen makes the project from `project.yml`, then `xcodebuild` builds without signing and the app is zipped into `Nexora.ipa`. See `.github/workflows/build.yml`.
 
 `.github/workflows/test-build.yml` builds test versions from the work branch and runs the tests in the iPhone simulator, against a small stand-in for the light controller (`Tests/fake_controller.py`). It publishes no release and uses up no build number.
 
@@ -102,7 +102,7 @@ GitHub Actions on `macos-15` with Xcode 26.3: XcodeGen makes the project from `p
 - Charts for humidity, pressure, eCO₂ and TVOC. Lines no longer bridge an outage.
 - The app goes back to "At home" by itself, and notices a dead connection to EMQX.
 - Overview keeps the light's status up to date, and its sun and moon follow the location saved for the widget.
-- The glass look of iOS 26 (built with Xcode 26.3 now).
+- The glass look of iOS 26 and later (built with Xcode 27.2 now).
 
 ### 1.4.1
 - Widget: reads the app's settings in more ways, so it works with more kinds of signing (the app saves the widget's copy in its own Keychain group and in a team-wide one; the widget looks in every group it may open).

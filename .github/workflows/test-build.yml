@@ -12,7 +12,7 @@ permissions:
 jobs:
   ipa:
     name: App file for the iPhone
-    runs-on: macos-15-intel   # the Apple-chip machines were overloaded (December 2026)
+    runs-on: xcode-27   # the same as in build.yml
     timeout-minutes: 40
     steps:
       - name: Check out
@@ -20,7 +20,7 @@ jobs:
 
       - name: Use the same Xcode as the release build
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.3.app
+          sudo xcode-select -s /Applications/Xcode_27.2.app
           xcodebuild -version
 
       - name: Get XcodeGen
@@ -86,22 +86,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: [ "18.6", "26.2" ]
+        ios: [ "26.2", "27.2" ]
         part: [ controls, pages ]
-        include:   # "controls" takes everything that isn't in PagesUITests, so no test can be left out
+        include:
+          - ios: "26.2"      # this machine has no iOS 27, and the other one no iOS 26
+            machine: macos-15-intel
+            xcode: "26.3"
+          - ios: "27.2"
+            machine: xcode-27
+            xcode: "27.2"
+          # "controls" takes everything that isn't in PagesUITests, so no test can be left out
           - part: controls
             tests: -skip-testing:NexoraUITests/PagesUITests
           - part: pages   # the Siri tests go first here too, because they save the address of the fake light controller
             tests: -only-testing:NexoraTests/ShortcutsTests -only-testing:NexoraUITests/PagesUITests
-    runs-on: macos-15-intel   # the Apple-chip machines were overloaded (December 2026)
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@v4
 
-      - name: Use the same Xcode as the release build
+      - name: Use Xcode ${{ matrix.xcode }}
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.3.app
+          sudo xcode-select -s /Applications/Xcode_${{ matrix.xcode }}.app
           xcodebuild -version
 
       - name: Get XcodeGen
@@ -114,8 +121,13 @@ jobs:
       - name: Generate the Xcode project
         run: xcodegen generate --spec project-tests.yml
 
-      - name: Show the simulators
-        run: xcrun simctl list runtimes
+      - name: Start the simulator
+        run: |
+          # It starts already while the app is being built.
+          xcrun simctl list runtimes | grep iOS
+          ID=$(xcrun simctl create Nexora com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro-Max "com.apple.CoreSimulator.SimRuntime.iOS-$(echo '${{ matrix.ios }}' | tr . -)")
+          xcrun simctl boot "$ID"
+          echo "SIMULATOR=$ID" >> "$GITHUB_ENV"
 
       - name: Start the fake light controller
         run: |
@@ -123,13 +135,36 @@ jobs:
           for i in $(seq 20); do curl -sf http://127.0.0.1:8080/test/reads && exit 0; sleep 1; done
           cat fake.log; exit 1
 
+      - name: Build the app and the tests
+        run: |
+          xcodebuild build-for-testing \
+            -project Nexora.xcodeproj \
+            -scheme NexoraTests \
+            -destination "id=$SIMULATOR" \
+            -derivedDataPath build > build.log 2>&1 && exit 0
+          grep -E ": error: " build.log | sort -u | head -60; tail -30 build.log; exit 1
+
+      - name: Wait until the simulator has settled
+        run: |
+          # After its first start it's busy with itself for minutes, and tests would run into time limits.
+          xcrun simctl bootstatus "$SIMULATOR" -b
+          xcrun simctl install "$SIMULATOR" build/Build/Products/Debug-iphonesimulator/Nexora.app
+          xcrun simctl launch "$SIMULATOR" com.aminmigo88.nexora
+          for i in $(seq 40); do
+            IDLE=$(top -l 2 -n 0 -s 5 | awk '/CPU usage/ { idle = $7 } END { print int(idle) }')
+            echo "idle: $IDLE %"
+            [ "$IDLE" -ge 60 ] && break
+            sleep 5
+          done
+          xcrun simctl terminate "$SIMULATOR" com.aminmigo88.nexora || true
+
       - name: Run the tests
         run: |
           set +e
-          xcodebuild test \
+          xcodebuild test-without-building \
             -project Nexora.xcodeproj \
             -scheme NexoraTests \
-            -destination 'platform=iOS Simulator,name=iPhone 16 Pro Max,OS=${{ matrix.ios }}' \
+            -destination "id=$SIMULATOR" \
             -derivedDataPath build \
             ${{ matrix.tests }} > test.log 2>&1
           status=$?
