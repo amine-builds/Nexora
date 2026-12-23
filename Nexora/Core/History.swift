@@ -193,7 +193,13 @@ final class HistoryStore {
         }
     }
 
+    /// A download that has started is finished, even if the page is left meanwhile. Calling it off would look like an
+    /// error, and the first 31 days would start all over again.
     func refresh(settings: ConnectionSettings, force: Bool) async {
+        await Task { await load(settings: settings, force: force) }.value
+    }
+
+    private func load(settings: ConnectionSettings, force: Bool) async {
         guard settings.thingSpeakConfigured else {
             problem = nil
             return

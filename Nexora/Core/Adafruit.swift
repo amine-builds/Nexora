@@ -182,7 +182,12 @@ final class AdafruitStore {
         readings.values.map { $0.date }.max()
     }
 
+    /// A download that has started is finished, even if the page is left meanwhile. Calling it off would look like an error.
     func refresh(settings: ConnectionSettings, force: Bool) async {
+        await Task { await load(settings: settings, force: force) }.value
+    }
+
+    private func load(settings: ConnectionSettings, force: Bool) async {
         guard settings.adafruitConfigured else {
             readings = [:]
             problem = nil
