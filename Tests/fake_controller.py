@@ -17,7 +17,8 @@ def reset():
                  light={"on": True, "label": "Warm White", "sceneIndex": 0, "balance": 30, "brightness": 50,
                         "r": 0, "g": 0, "b": 0, "type": 0, "leds": True},
                  ir={"mode": "idle", "paused": False, "active": False, "index": 0, "total": 0, "rateMs": 300,
-                     "elapsedMs": 0, "tried": None, "recv": [], "sent": []})
+                     "elapsedMs": 0, "tried": None, "recv": ["0x00FF629D", "0x00FFA25D"],
+                     "sent": [{"code": "0x00FF02FD", "age": 12, "label": "Fan power"}]})
 reset()
 
 def change_light(q):
@@ -50,6 +51,8 @@ REMOTES = [{"name": "Fan", "keys": [{"name": "Power", "orig": "0x00FF02FD", "gen
                                     {"name": "Speed", "orig": "0x00FF22DD", "gen": ""}, {"name": "No code", "orig": "", "gen": "0x00FF10EF"},
                                     {"name": "", "orig": "0x00FFC23D", "gen": ""}, {"name": "", "orig": "", "gen": ""}]},
            {"name": "Remote 2", "keys": []}, {"name": "Remote 3", "keys": []}]
+
+LOG = "".join(f"[TEST] Line {n} of the fake light controller, long enough to need more than one row\n" for n in range(1, 31))
 
 def picture(name):
     """What the simulator shows right now, for looking at it later."""
@@ -110,7 +113,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = {"version": "fake-controller", "uptime": 1, "indoor": 21.4, "outdoor": 17.2, "bmeTemp": 21.9,
                         "humidity": 48.0, "pressure": 1013.2, "eco2": 640, "tvoc": 35, "scenes": SCENES}
             elif url.path == "/api/remotes": body = {"remotes": REMOTES}
-            elif url.path == "/log": return self.answer(200, "", "text/plain", [("X-Log-Total", "0")])
+            elif url.path == "/log":
+                return self.answer(200, LOG[int(q.get("since", 0)):], "text/plain", [("X-Log-Total", str(len(LOG)))])
             else: return self.answer(404, "not found", "text/plain")
             pause, lost = (world["slow"], world["mute"]) if command else (0, False)
         time.sleep(pause)

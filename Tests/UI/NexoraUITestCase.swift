@@ -63,7 +63,7 @@ class NexoraUITestCase: XCTestCase {
     /// Scrolls at the left edge of the page, where nothing reacts to a finger.
     func bringIntoView(_ element: XCUIElement) {
         let screen = app.frame
-        for _ in 0..<8 where element.frame.maxY > screen.height - 140 {
+        for _ in 0..<20 where element.frame.maxY > screen.height - 140 {
             let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 6, dy: screen.height * 0.6))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -180)))
             pause(0.8)

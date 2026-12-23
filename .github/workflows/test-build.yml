@@ -20,7 +20,7 @@ jobs:
 
       - name: Use the same Xcode as the release build
         run: |
-          sudo xcode-select -s /Applications/Xcode_16.4.app
+          sudo xcode-select -s /Applications/Xcode_26.3.app
           xcodebuild -version
 
       - name: Get XcodeGen
@@ -101,7 +101,7 @@ jobs:
 
       - name: Use the same Xcode as the release build
         run: |
-          sudo xcode-select -s /Applications/Xcode_16.4.app
+          sudo xcode-select -s /Applications/Xcode_26.3.app
           xcodebuild -version
 
       - name: Get XcodeGen
