@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for the light controller, for the simulator tests. Answers like the ESP32 (one request per connection)
 and remembers every command. The tests steer it through /test/..."""
-import json, socket, sys, threading
+import json, socket, socketserver, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -82,6 +82,10 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)      # HTTPServer would look up its own name first, which takes long on a Mac
+        self.server_name, self.server_port = self.server_address[:2]
 
 class ServerV6(Server):
     address_family = socket.AF_INET6
